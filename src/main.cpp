@@ -29,6 +29,8 @@
 #include <QProcess>
 #include <QTranslator>
 
+#include <memory>
+
 #include "common.h"
 #include "mainwindow.h"
 
@@ -40,38 +42,46 @@
 
 int main(int argc, char *argv[])
 {
-    if (qEnvironmentVariableIsEmpty("DISPLAY") && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")
-        && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
-        qWarning("mx-boot-options: no display available (DISPLAY and WAYLAND_DISPLAY are both unset); "
-                "a graphical session is required to run this program.");
-        return EXIT_FAILURE;
-    }
+    const QByteArray option = argc == 2 ? QByteArray(argv[1]) : QByteArray();
+    const bool informational = option == "-h" || option == "--help" || option == "--help-all"
+                               || option == "-v" || option == "--version";
+    std::unique_ptr<QCoreApplication> app;
+    if (informational) {
+        app = std::make_unique<QCoreApplication>(argc, argv);
+    } else {
+        if (qEnvironmentVariableIsEmpty("DISPLAY") && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")
+            && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+            qWarning("mx-boot-options: no display available (DISPLAY and WAYLAND_DISPLAY are both unset); "
+                    "a graphical session is required to run this program.");
+            return EXIT_FAILURE;
+        }
 
-    auto uid = getuid();
-    if (uid == 0) {
-        qputenv("XDG_RUNTIME_DIR", "/run/user/0");
-        qunsetenv("SESSION_MANAGER");
-    }
-    // Set Qt platform to XCB (X11) if not already set and we're in X11 environment
-    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
-        if (!qEnvironmentVariableIsEmpty("DISPLAY") && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")) {
+        auto uid = getuid();
+        if (uid == 0) {
+            qputenv("XDG_RUNTIME_DIR", "/run/user/0");
+            qunsetenv("SESSION_MANAGER");
+        }
+        // Set Qt platform to XCB (X11) if not already set and we're in X11 environment
+        if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") && !qEnvironmentVariableIsEmpty("DISPLAY")
+            && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")) {
             qputenv("QT_QPA_PLATFORM", "xcb");
+        }
+
+        app = std::make_unique<QApplication>(argc, argv);
+        if (uid == 0) {
+            qputenv("HOME", "/root");
         }
     }
 
-    QApplication app(argc, argv);
-    if (uid == 0) {
-        qputenv("HOME", "/root");
-    }
-
     QApplication::setApplicationVersion(VERSION);
-    QApplication::setWindowIcon(QIcon::fromTheme(QApplication::applicationName()));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QApplication::tr("Program for selecting common start-up choices"));
     parser.addHelpOption();
     parser.addVersionOption();
-    parser.process(app);
+    parser.process(*app);
+
+    QApplication::setWindowIcon(QIcon::fromTheme(QApplication::applicationName()));
 
     QTranslator qtTran;
     if (qtTran.load("qt_" + QLocale().name(), QLibraryInfo::path(QLibraryInfo::TranslationsPath))) {

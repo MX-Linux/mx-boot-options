@@ -7,6 +7,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QMessageBox>
+#include <QScopedValueRollback>
 #include <QStandardPaths>
 #include <QStringList>
 #include <QTimer>
@@ -35,7 +36,11 @@ Cmd::Cmd(QObject *parent)
 
 void Cmd::handleStandardOutput()
 {
-    const QString output = readAllStandardOutput();
+    const QByteArray bytes = readAllStandardOutput();
+    if (capturedStdout) {
+        capturedStdout->append(bytes);
+    }
+    const QString output = QString::fromUtf8(bytes);
     outBuffer += output;
     emit outputAvailable(output);
 }
@@ -85,14 +90,22 @@ QString Cmd::getOutAsRootInTarget(const QString &rootPath, const QString &cmd, c
     return output;
 }
 
+bool Cmd::readFileAsRoot(const QString &path, QByteArray &data, const QString &rootPath, QuietMode quiet) {
+    if (state() != QProcess::NotRunning) {
+        return false;
+    }
+    data.clear();
+    QScopedValueRollback<QByteArray *> capture(capturedStdout, &data);
+    QStringList args {"read-file"};
+    args += helperRootArgs(rootPath);
+    args << path;
+    return helperProc(args, nullptr, nullptr, quiet);
+}
+
 QString Cmd::readFileAsRoot(const QString &path, QuietMode quiet, const QString &rootPath)
 {
-    QString output;
-    QStringList helperArgs {"read-file"};
-    helperArgs += helperRootArgs(rootPath);
-    helperArgs << path;
-    helperProc(helperArgs, &output, nullptr, quiet);
-    return output;
+    QByteArray data;
+    return readFileAsRoot(path, data, rootPath, quiet) ? QString::fromUtf8(data).trimmed() : QString();
 }
 
 bool Cmd::isPackageInstalledAsRoot(const QString &manager, const QString &package, const QString &rootPath, QuietMode quiet)

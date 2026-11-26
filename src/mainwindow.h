@@ -87,6 +87,8 @@ private:
     QTimer timer;
 
     bool grubInstalled {};
+    bool defaultsLoaded {};
+    bool liveGrubSelected {};
     bool installedMode = true;
     bool justInstalled {};
     bool kernelOptionsChanged {};
@@ -125,7 +127,6 @@ private:
     [[nodiscard]] QStringList requiredPlymouthPackages() const;
     [[nodiscard]] QString resolveLiveBootLocation();
     [[nodiscard]] bool hasLiveGrubTree() const;
-    [[nodiscard]] bool liveGrubMode() const;
     [[nodiscard]] bool refreshLiveGrubTheme();
     bool writeFileLinesAsRoot(const QString &path, const QStringList &lines);
     bool rewriteFileAsRoot(const QString &path, const std::function<bool(QString &)> &transform,
@@ -151,6 +152,7 @@ private:
     void processGrubTheme(const QString &line);
     void processKernelCommandLine(QString line);
     void readDefaultGrub();
+    [[nodiscard]] bool bootTargetReady();
     void readGrubCfg();
     void reloadGrubSettings();
     [[nodiscard]] bool replaceSyslinuxArgs(const QString &args);

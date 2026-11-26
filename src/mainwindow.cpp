@@ -258,6 +258,7 @@ void MainWindow::setup()
     justInstalled = false;
     setWindowTitle("MX Boot Options");
     handleLiveSystem();
+    liveGrubSelected = live && !installedMode && hasLiveGrubTree();
     setupUiElements();
     setupGrubSettings();
     handleSpecialFilesystems();
@@ -307,7 +308,7 @@ void MainWindow::setupUiElements()
     ui->checkBackground->setChecked(false);
     ui->pushBgFile->setDisabled(true);
 
-    if (liveGrubMode()) {
+    if (live && !installedMode) {
         // Live media uses a platform-selected set of theme files (not a single pickable file), so the theme
         // picker does not apply -- only the background image plus the timeout and default entry can be changed.
         ui->checkGrubTheme->setVisible(false);
@@ -366,7 +367,12 @@ void MainWindow::handleLiveSystem()
 void MainWindow::setupGrubSettings()
 {
     const QString grubPackage = grubPackageName();
-    grubInstalled = (!grubPackage.isEmpty() && isInstalled(grubPackage)) || liveGrubMode();
+    if (live && !installedMode) {
+        grubInstalled = liveGrubSelected || QFileInfo::exists(bootLocation + "/boot/syslinux/syslinux.cfg")
+            || QFileInfo::exists(bootLocation + "/boot/isolinux/isolinux.cfg");
+    } else {
+        grubInstalled = !grubPackage.isEmpty() && isInstalled(grubPackage);
+    }
     ui->groupBoxOptions->setHidden(!grubInstalled);
     ui->groupBoxBackground->setHidden(!grubInstalled);
 
@@ -377,10 +383,11 @@ void MainWindow::setupGrubSettings()
 
 void MainWindow::reloadGrubSettings()
 {
+    defaultsLoaded = false;
     defaultGrub.clear();
     grubCfg.clear();
     readGrubCfg();
-    if (liveGrubMode()) {
+    if (live && !installedMode) {
         // The host /etc/default/grub does not describe the live media, so it is not read into defaultGrub.
         // Still initialize the kernel-options UI (text field, splash, verbosity) from the running kernel
         // command line -- processKernelCommandLine() substitutes kernelOptions when in live mode.
@@ -416,10 +423,6 @@ bool MainWindow::hasLiveGrubTree() const
     return !bootLocation.isEmpty() && pathState(bootLocation + "/boot/grub/grub.cfg") == PathState::Present;
 }
 
-bool MainWindow::liveGrubMode() const
-{
-    return live && !installedMode && hasLiveGrubTree();
-}
 
 QString MainWindow::resolveLiveBootLocation()
 {
@@ -1401,8 +1404,29 @@ bool MainWindow::inVirtualMachine()
 }
 
 // Write new config in /etc/default/grub
+bool MainWindow::bootTargetReady() {
+    if (live && !installedMode) {
+        const bool present = liveGrubSelected ? hasLiveGrubTree()
+            : QFileInfo::exists(bootLocation + "/boot/syslinux/syslinux.cfg")
+              || QFileInfo::exists(bootLocation + "/boot/isolinux/isolinux.cfg");
+        if (!bootLocation.isEmpty() && present) {
+            return true;
+        }
+        QMessageBox::critical(this, tr("Error"), tr("The selected live boot media is unavailable."));
+        return false;
+    }
+    if (grubInstalled && !defaultsLoaded) {
+        QMessageBox::critical(this, tr("Error"), tr("Could not read the selected installation's GRUB defaults."));
+        return false;
+    }
+    return true;
+}
+
 bool MainWindow::writeDefaultGrub()
 {
+    if (!defaultsLoaded || (live && !installedMode)) {
+        return false;
+    }
     const QString rootPath = targetRootPath();
     const QString grubFilePath = rootPath + "/etc/default/grub";
     const QString backupFilePath = grubFilePath + ".bak";
@@ -1650,7 +1674,7 @@ void MainWindow::enableGrubLine(const QString &item)
     bool isItemFound = false;
 
     for (const QString &line : std::as_const(defaultGrub)) {
-        if (line == item || line.startsWith("#" + item)) {
+        if (line.trimmed() == item || line.trimmed().startsWith("#" + item)) {
             isItemFound = true;
             new_list << item; // Add the item as enabled
         } else {
@@ -1673,7 +1697,7 @@ void MainWindow::disableGrubLine(const QString &item)
     QStringList new_list;
     new_list.reserve(defaultGrub.size());
     for (const QString &line : std::as_const(defaultGrub)) {
-        new_list << (line.startsWith(item) ? "#" + line : line);
+        new_list << (line.trimmed().startsWith(item) ? "#" + line : line);
     }
     defaultGrub = new_list;
 }
@@ -1685,7 +1709,7 @@ bool MainWindow::replaceGrubArg(const QString &key, const QString &item)
     bool replaced = false;
 
     for (const QString &line : std::as_const(defaultGrub)) {
-        if (line.startsWith(key + "=")) {
+        if (line.trimmed().startsWith(key + "=")) {
             new_list << key + "=" + item; // Replace the entire line with the new argument
             replaced = true;
         } else {
@@ -1798,7 +1822,26 @@ bool MainWindow::replaceSyslinuxArgs(const QString &args)
 
 void MainWindow::readGrubCfg()
 {
-    const bool liveMode = liveGrubMode();
+    if (live && !installedMode && !liveGrubSelected) {
+        for (const QString &cfg : {QStringLiteral("/boot/syslinux/syslinux.cfg"), QStringLiteral("/boot/isolinux/isolinux.cfg")}) {
+            QFile file(bootLocation + cfg);
+            if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                continue;
+            }
+            static const QRegularExpression timeout(QStringLiteral(R"(^timeout\s+(\d+)\s*$)"),
+                                                     QRegularExpression::CaseInsensitiveOption);
+            while (!file.atEnd()) {
+                const auto match = timeout.match(QString::fromUtf8(file.readLine()).trimmed());
+                if (match.hasMatch()) {
+                    const int ticks = match.captured(1).toInt();
+                    ui->spinBoxTimeout->setValue(ticks == 0 ? -1 : (ticks + 9) / 10);
+                    return;
+                }
+            }
+        }
+        return;
+    }
+    const bool liveMode = live && !installedMode;
 
     // The live grub.cfg lives on media that the rest of the live-mode file handling in this file already
     // reads directly (it is normally accessible without elevation), and it is not one of the paths the
@@ -1868,16 +1911,19 @@ void MainWindow::readGrubCfg()
 
 void MainWindow::readDefaultGrub()
 {
-    QFile file(chroot.section(' ', 1, 1) + "/etc/default/grub");
-    if (!file.open(QIODevice::ReadOnly)) {
-        qDebug() << "Could not open file:" << file.fileName();
+    QByteArray content;
+    if (!cmd.readFileAsRoot("/etc/default/grub", content, targetRootPath())) {
+        qWarning() << "Could not load GRUB defaults";
         return;
     }
-
-    while (!file.atEnd()) {
-        QString line = file.readLine().trimmed();
-        defaultGrub << line;
-
+    QStringList lines = QString::fromUtf8(content).split('\n');
+    if (!lines.isEmpty() && lines.last().isEmpty()) {
+        lines.removeLast();
+    }
+    defaultGrub = lines;
+    defaultsLoaded = true;
+    for (const QString &raw : std::as_const(lines)) {
+        const QString line = raw.trimmed();
         if (line.startsWith("GRUB_DEFAULT=")) {
             processGrubDefault(line);
         } else if (line.startsWith("GRUB_TIMEOUT=")) {
@@ -1903,7 +1949,6 @@ void MainWindow::readDefaultGrub()
             ui->checkEnableFlatmenus->setChecked(QStringList {"y", "yes", "true"}.contains(token));
         }
     }
-    file.close();
 
     // An active theme overrides the background image, regardless of the order of the lines in the file.
     if (ui->checkGrubTheme->isChecked()) {
@@ -2012,6 +2057,9 @@ void MainWindow::setConnections()
 
 void MainWindow::pushApplyClicked()
 {
+    if (!bootTargetReady()) {
+        return;
+    }
     ui->pushCancel->setDisabled(true);
     ui->pushApply->setDisabled(true);
     cmd.clearCancelRequest();
@@ -2032,7 +2080,6 @@ void MainWindow::pushApplyClicked()
 
     setConnections();
     const QString rootPath = targetRootPath();
-    const bool inLiveGrubMode = liveGrubMode();
 
     // Collected so the end-of-apply summary and pending-state handling reflect every operation that actually
     // ran, not just whether /etc/default/grub was written.
@@ -2060,13 +2107,13 @@ void MainWindow::pushApplyClicked()
     // grub.cfg / syslinux config and theme files. The remaining GRUB_* defaults only take effect through
     // /etc/default/grub + update-grub, which do not apply to live media, so the installed-system branch below
     // is skipped in live mode (and those controls are disabled/hidden in the UI).
-    if (!cmd.isCancelRequested() && optionsChanged && inLiveGrubMode) {
+    if (!cmd.isCancelRequested() && optionsChanged && live && !installedMode) {
         recordStep(applyLiveGrubTimeout(ui->spinBoxTimeout->value()), tr("saving the live boot menu timeout"));
         const QString liveBgPath = ui->pushBgFile->property("file").toString();
         if (!cmd.isCancelRequested() && ui->pushBgFile->isEnabled() && QFile::exists(liveBgPath)) {
             recordStep(applyLiveGrubBackground(liveBgPath), tr("saving the live boot menu background image"));
         }
-    } else if (!cmd.isCancelRequested() && optionsChanged) {
+    } else if (!cmd.isCancelRequested() && optionsChanged && installedMode) {
         recordStep(cmd.procAsRoot("grub-editenv", {"/boot/grub/grubenv", "unset", "next_entry"}),
                    tr("clearing the pending one-time boot entry"));
 
@@ -2169,16 +2216,12 @@ void MainWindow::pushApplyClicked()
             // written back (that would truncate it) nor regenerated via update-grub. Live edits go straight to
             // the media via replaceLiveGrubArgs/replaceSyslinuxArgs and refreshLiveGrubTheme instead.
             bool grubUpdated = false;
-            if (!inLiveGrubMode) {
+            if (installedMode) {
                 if (recordStep(writeDefaultGrub(), tr("saving the GRUB configuration file"))) {
                     progress->setLabelText(tr("Updating grub..."));
                     grubUpdated = recordStep(runUpdateGrub(), tr("regenerating the GRUB boot menu"));
                     if (!grubUpdated) {
                         qWarning() << "Failed to update GRUB configuration.";
-                    }
-                    if (!cmd.isCancelRequested() && live && !bootLocation.isEmpty()) {
-                        recordStep(cmd.helperProc({"copy-live-grub", bootLocation}),
-                                   tr("copying the GRUB configuration to the boot media"));
                     }
                 } else {
                     qWarning() << "Failed to write /etc/default/grub; skipping GRUB update.";
@@ -2573,7 +2616,7 @@ void MainWindow::comboEnableFlatmenusClicked(bool checked)
 {
     // Flat-menu layout is a /etc/default/grub setting applied via update-grub; it does not apply to live media.
     // Without this guard the click would write the (empty, unread) defaultGrub over the host /etc/default/grub.
-    if (liveGrubMode()) {
+    if ((live && !installedMode) || !bootTargetReady()) {
         return;
     }
 

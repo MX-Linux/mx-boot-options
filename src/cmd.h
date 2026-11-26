@@ -33,6 +33,7 @@ public:
                                        QuietMode quiet = QuietMode::No);
     [[nodiscard]] QString getOutAsRootInTarget(const QString &rootPath, const QString &cmd,
                                                const QStringList &args = {}, QuietMode quiet = QuietMode::No);
+    [[nodiscard]] bool readFileAsRoot(const QString &path, QByteArray &data, const QString &rootPath, QuietMode quiet = QuietMode::Yes);
     [[nodiscard]] QString readFileAsRoot(const QString &path, QuietMode quiet = QuietMode::No,
                                          const QString &rootPath = {});
     [[nodiscard]] bool isPackageInstalledAsRoot(const QString &manager, const QString &package,
@@ -56,6 +57,7 @@ private slots:
 
 private:
     QString outBuffer;
+    QByteArray *capturedStdout {};
     QString elevationCommand;
     QString helper;
     bool cancelRequested {};

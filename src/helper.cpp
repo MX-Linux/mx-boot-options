@@ -244,6 +244,7 @@ void printError(const QString &message)
 {
     static const QSet<QString> allowedPaths {
         "/boot/grub/grub.cfg",
+        "/etc/default/grub",
         "/run/rc.log",
         "/var/log/boot",
         "/var/log/boot.log",
@@ -548,8 +549,9 @@ int writeLiveFile(const QString &root, const QString &relative, const QByteArray
         return 1;
     }
 
-    writeAndFlush(stdout, file.readAll());
-    return 0;
+    const QByteArray data = file.readAll();
+    return file.error() == QFileDevice::NoError && std::fwrite(data.constData(), 1, data.size(), stdout) == static_cast<size_t>(data.size())
+        && std::fflush(stdout) == 0 ? 0 : 1;
 }
 
 [[nodiscard]] int handlePackageInstalled(const QString &rootPath, const QStringList &args)
@@ -825,14 +827,6 @@ int main(int argc, char *argv[])
     }
     if (action == "write-live" && rootPath.isEmpty() && remainingArgs.size() == 2) {
         return writeLiveFile(remainingArgs.first(), remainingArgs.last(), readHelperInput());
-    }
-    if (action == "copy-live-grub" && rootPath.isEmpty() && remainingArgs.size() == 1) {
-        QFile config("/boot/grub/grub.cfg");
-        if (!config.open(QIODevice::ReadOnly)) {
-            return 1;
-        }
-        const QByteArray content = config.readAll();
-        return config.error() == QFileDevice::NoError ? writeLiveFile(remainingArgs.first(), "/boot/grub/grub.cfg", content) : 1;
     }
     if (action == QLatin1String("append-if-missing")) {
         return handleAppendIfMissing(rootPath, remainingArgs);

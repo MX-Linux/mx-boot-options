@@ -1021,6 +1021,11 @@ void MainWindow::setGeneralConnections()
     connect(ui->checkGrubTheme, &QCheckBox::clicked, this, &MainWindow::comboGrubThemeToggled);
     connect(ui->checkGrubTheme, &QCheckBox::clicked, ui->pushThemeFile, &QPushButton::setEnabled);
     connect(ui->checkSaveDefault, &QCheckBox::clicked, this, &MainWindow::comboSaveDefaultClicked);
+    connect(ui->comboMenuEntry, qOverload<int>(&QComboBox::activated), this, [this] {
+        bootChoiceChanged = true;
+        optionsChanged = true;
+        ui->pushApply->setEnabled(true);
+    });
     connect(ui->comboMenuEntry, qOverload<int>(&QComboBox::currentIndexChanged), this,
             &MainWindow::comboMenuEntryCurrentIndexChanged);
     connect(ui->comboTheme, qOverload<int>(&QComboBox::activated), this, &MainWindow::comboThemeActivated);
@@ -1976,6 +1981,25 @@ void MainWindow::processGrubDefault(const QString &line)
                 : ui->comboMenuEntry->findData(" " + entry, Qt::UserRole, Qt::MatchEndsWith));
     } else if (entry == QLatin1String("saved")) {
         ui->checkSaveDefault->setChecked(true);
+        QString environment;
+        if (cmd.procAsRootInTarget(targetRootPath(), "grub-editenv", {"/boot/grub/grubenv", "list"}, &environment)) {
+            for (const QString &assignment : environment.split('\n')) {
+                if (!assignment.startsWith("saved_entry=")) {
+                    continue;
+                }
+                const QString saved = assignment.mid(12);
+                for (int i = 0; i < ui->comboMenuEntry->count(); ++i) {
+                    const QString info = ui->comboMenuEntry->itemData(i).toString();
+                    QString id = info.section(' ', 0, 0);
+                    id.remove('\'').remove('"');
+                    if (info.section(' ', 1) == saved || (!id.isEmpty() && saved.section('>', -1) == id)
+                        || ui->comboMenuEntry->itemText(i).trimmed() == saved.section('>', -1)) {
+                        ui->comboMenuEntry->setCurrentIndex(i);
+                        break;
+                    }
+                }
+            }
+        }
     } else {
         int index = entry.length() > 3 ? ui->comboMenuEntry->findData(entry, Qt::UserRole, Qt::MatchContains)
                                        : ui->comboMenuEntry->findData(entry, Qt::UserRole, Qt::MatchEndsWith);
@@ -2164,9 +2188,7 @@ void MainWindow::pushApplyClicked()
         if (!cmd.isCancelRequested() && ui->checkSaveDefault->isChecked()) {
             replaceGrubArg("GRUB_DEFAULT", "saved");
             enableGrubLine("GRUB_SAVEDEFAULT=true");
-            if (rootPath.isEmpty()) {
-                recordStep(cmd.procAsRoot("grub-set-default", {grub_entry}), tr("saving the default boot entry"));
-            } else {
+            if (bootChoiceChanged) {
                 recordStep(cmd.procAsRootInTarget(rootPath, "grub-set-default", {grub_entry}),
                            tr("saving the default boot entry"));
             }
@@ -2288,6 +2310,7 @@ void MainWindow::pushApplyClicked()
         ui->pushApply->setEnabled(true);
     } else {
         optionsChanged = false;
+        bootChoiceChanged = false;
         splashChanged = false;
         messagesChanged = false;
         kernelOptionsChanged = false;
@@ -2670,6 +2693,7 @@ void MainWindow::comboEnableFlatmenusClicked(bool checked)
 
 void MainWindow::comboSaveDefaultClicked()
 {
+    bootChoiceChanged = true;
     optionsChanged = true;
     ui->pushApply->setEnabled(true);
 }

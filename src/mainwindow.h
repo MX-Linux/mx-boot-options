@@ -96,6 +96,7 @@ private:
     const bool waylandSession {isWaylandSession()};
     bool messagesChanged {};
     bool optionsChanged {};
+    bool bootChoiceChanged {};
     bool splashChanged {};
 
     QString bootLocation;

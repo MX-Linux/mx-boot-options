@@ -926,9 +926,11 @@ bool MainWindow::applyLiveGrubTimeout(int seconds)
         &writeFailed);
 
     // syslinux/isolinux: the top-level `timeout` directive, expressed in tenths of a second.
-    const QRegularExpression syslinuxTimeoutRx(QStringLiteral(R"(^(\s*timeout\s+)\d+\s*$)"),
+    const QRegularExpression syslinuxTimeoutRx(QStringLiteral(R"(^(\s*timeout\s+)-?\d+\s*$)"),
                                                QRegularExpression::CaseInsensitiveOption);
-    const QString deciSeconds = QString::number(seconds * 10);
+    // Syslinux uses zero to wait indefinitely. One tick is its shortest delay.
+    const int ticks = seconds < 0 ? 0 : std::max(1, seconds * 10);
+    const QString deciSeconds = QString::number(ticks);
     for (const QString &cfg :
          {bootLocation + "/boot/syslinux/syslinux.cfg", bootLocation + "/boot/isolinux/isolinux.cfg"}) {
         rewriteFileAsRoot(
@@ -1906,7 +1908,7 @@ void MainWindow::readGrubCfg()
                 const auto match = timeout.match(QString::fromUtf8(file.readLine()).trimmed());
                 if (match.hasMatch()) {
                     const int ticks = match.captured(1).toInt();
-                    ui->spinBoxTimeout->setValue(ticks == 0 ? -1 : (ticks + 9) / 10);
+                    ui->spinBoxTimeout->setValue(ticks == 0 ? -1 : ticks == 1 ? 0 : 1 + (ticks - 1) / 10);
                     return;
                 }
             }

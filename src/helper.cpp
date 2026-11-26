@@ -449,19 +449,26 @@ int writeLiveFile(const QString &root, const QString &relative, const QByteArray
     if (directory < 0) {
         return 1;
     }
-    const int fd = ::openat(directory, QFile::encodeName(parts.last()).constData(),
-                            O_WRONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | O_CREAT, 0644);
-    ::close(directory);
-    if (fd < 0) {
-        return 1;
+    // Pin the destination directory throughout the write, even if a live
+    // mount disappears. The final rename is confined to this same directory.
+    const QString dirPath = QStringLiteral("/proc/self/fd/%1").arg(directory);
+    bool replaced = false;
+    {
+        QTemporaryFile temp(dirPath + "/.mxbo-live.XXXXXX");
+        if (temp.open() && temp.write(data) == data.size() && temp.flush()
+            && ::fchmod(temp.handle(), 0644) == 0 && ::fsync(temp.handle()) == 0) {
+            const QByteArray from = QFile::encodeName(QFileInfo(temp.fileName()).fileName());
+            const QByteArray to = QFile::encodeName(parts.last());
+            temp.close();
+            if (temp.error() == QFileDevice::NoError
+                && ::renameat(directory, from.constData(), directory, to.constData()) == 0) {
+                temp.setAutoRemove(false);
+                replaced = ::fsync(directory) == 0;
+            }
+        }
     }
-    struct stat info {};
-    QFile out;
-    const bool ok = ::fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_nlink == 1
-        && out.open(fd, QIODevice::WriteOnly) && out.resize(0) && out.write(data) == data.size() && out.flush();
-    out.close();
-    const bool closed = ::close(fd) == 0;
-    return ok && closed ? 0 : 1;
+    ::close(directory);
+    return replaced ? 0 : 1;
 }
 
 [[nodiscard]] int runAllowedCommand(const QString &rootPath, const QString &command, const QStringList &commandArgs,

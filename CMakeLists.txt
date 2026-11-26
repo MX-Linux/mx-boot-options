@@ -187,6 +187,12 @@ if(BUILD_TESTS)
         HELPER_PATH="${HELPER_PATH}"
     )
     add_test(NAME mx-boot-options-tests COMMAND mx-boot-options-tests)
+    add_test(NAME helper-rejects-unrelated-directory
+        COMMAND helper exec mkdir -p "${CMAKE_CURRENT_BINARY_DIR}/unrelated-directory")
+    add_test(NAME helper-rejects-unrelated-live-root
+        COMMAND helper write-live "${CMAKE_CURRENT_BINARY_DIR}" /boot/grub/grub.cfg)
+    set_tests_properties(helper-rejects-unrelated-directory helper-rejects-unrelated-live-root
+        PROPERTIES WILL_FAIL TRUE)
 endif()
 
 # Set compiler flags

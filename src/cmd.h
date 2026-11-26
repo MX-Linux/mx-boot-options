@@ -41,6 +41,8 @@ public:
                                      QuietMode quiet = QuietMode::No, const QString &rootPath = {});
     bool writeFileAsRoot(const QString &path, const QByteArray &content, const QString &rootPath = {},
                          QuietMode quiet = QuietMode::No, bool *durabilityUncertain = nullptr);
+    bool helperProc(const QStringList &helperArgs, QString *output = nullptr, const QByteArray *input = nullptr,
+                    QuietMode quiet = QuietMode::No, int timeoutMs = DefaultTimeoutMs);
     bool previewPlymouthAsRoot(QuietMode quiet = QuietMode::No);
 
 signals:
@@ -60,8 +62,6 @@ private:
     static constexpr int EXIT_CODE_COMMAND_NOT_FOUND = 127;
     static constexpr int EXIT_CODE_PERMISSION_DENIED = 126;
 
-    bool helperProc(const QStringList &helperArgs, QString *output = nullptr, const QByteArray *input = nullptr,
-                    QuietMode quiet = QuietMode::No, int timeoutMs = DefaultTimeoutMs);
     [[nodiscard]] QStringList helperExecArgs(const QString &cmd, const QStringList &args,
                                              const QString &rootPath = {}) const;
     [[nodiscard]] static QStringList helperRootArgs(const QString &rootPath);

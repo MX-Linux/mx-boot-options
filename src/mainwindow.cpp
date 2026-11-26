@@ -36,7 +36,6 @@
 #include <QRegularExpression>
 #include <QLocale>
 #include <QScreen>
-#include <QTemporaryFile>
 #include <QTextStream>
 #include <QTimer>
 
@@ -394,7 +393,7 @@ void MainWindow::handleSpecialFilesystems()
 {
     const QString dfOut = [&] {
         QString out;
-        cmd.proc("df", {"--output=fstype", chroot.isEmpty() ? "/boot" : tempDir.path()}, &out);
+        cmd.proc("df", {"--output=fstype", chroot.isEmpty() ? "/boot" : mountRoot}, &out);
         return out;
     }();
     if (cmd.exitCode() != 0 || dfOut.isEmpty()) {
@@ -491,13 +490,6 @@ QString MainWindow::resolveLiveBootLocation()
             cmd.procAsRoot("mkdir", {"-p", mountPoint}, nullptr, nullptr, QuietMode::Yes);
         }
 
-        QString fstype;
-        cmd.proc("blkid", {"-o", "value", "-s", "TYPE", device}, &fstype, nullptr, QuietMode::Yes);
-        if (!fstype.trimmed().isEmpty()) {
-            if (cmd.procAsRoot("mount", {"-t", fstype.trimmed(), device, mountPoint}, nullptr, nullptr, QuietMode::Yes)) {
-                return true;
-            }
-        }
         return cmd.procAsRoot("mount", {device, mountPoint}, nullptr, nullptr, QuietMode::Yes);
     };
 
@@ -835,39 +827,8 @@ bool MainWindow::refreshLiveGrubTheme()
 
 bool MainWindow::writeFileLinesAsRoot(const QString &path, const QStringList &lines)
 {
-    QTemporaryFile tmpFile;
-    if (!tmpFile.open()) {
-        qWarning() << "Failed to create temporary file for" << path;
-        return false;
-    }
-
-    QTextStream stream(&tmpFile);
-    for (const QString &line : lines) {
-        stream << line << '\n';
-    }
-    stream.flush();
-    const bool streamOk = stream.status() == QTextStream::Ok;
-    const bool flushOk = tmpFile.flush();
-    tmpFile.close();
-    if (!streamOk || !flushOk) {
-        qWarning() << "Failed to write temporary file for" << path;
-        return false;
-    }
-
-    if (!cmd.procAsRoot("cp", {tmpFile.fileName(), path}, nullptr, nullptr, QuietMode::Yes)) {
-        qWarning() << "Failed to update" << path;
-        return false;
-    }
-    bool ok = true;
-    if (!cmd.procAsRoot("chown", {"root:", path}, nullptr, nullptr, QuietMode::Yes)) {
-        qWarning() << "Failed to set ownership of" << path;
-        ok = false;
-    }
-    if (!cmd.procAsRoot("chmod", {"644", path}, nullptr, nullptr, QuietMode::Yes)) {
-        qWarning() << "Failed to set permissions on" << path;
-        ok = false;
-    }
-    return ok;
+    const QByteArray content = (lines.join('\n') + '\n').toUtf8();
+    return cmd.helperProc({"write-live", bootLocation, path.mid(bootLocation.size())}, nullptr, &content);
 }
 
 bool MainWindow::rewriteFileAsRoot(const QString &path, const std::function<bool(QString &)> &transform,
@@ -996,18 +957,14 @@ bool MainWindow::applyLiveGrubBackground(const QString &imagePath)
     const QString destName = suffix.isEmpty() ? QStringLiteral("background") : "background." + suffix;
     const QString destPath = themeDir + "/" + destName;
 
-    if (!cmd.procAsRoot("cp", {imagePath, destPath}, nullptr, nullptr, QuietMode::Yes)) {
-        qWarning() << "Failed to copy background image to" << destPath;
+    QFile image(imagePath);
+    if (!image.open(QIODevice::ReadOnly)) {
         return false;
     }
-    bool ok = true;
-    if (!cmd.procAsRoot("chown", {"root:", destPath}, nullptr, nullptr, QuietMode::Yes)) {
-        qWarning() << "Failed to set ownership of" << destPath;
-        ok = false;
-    }
-    if (!cmd.procAsRoot("chmod", {"644", destPath}, nullptr, nullptr, QuietMode::Yes)) {
-        qWarning() << "Failed to set permissions on" << destPath;
-        ok = false;
+    const QByteArray content = image.readAll();
+    if (image.error() != QFileDevice::NoError
+        || !cmd.helperProc({"write-live", bootLocation, destPath.mid(bootLocation.size())}, nullptr, &content)) {
+        return false;
     }
 
     // Point the themed menu at the new image via the `desktop-image:` directive in each theme file, also
@@ -1039,28 +996,7 @@ bool MainWindow::applyLiveGrubBackground(const QString &imagePath)
         qWarning() << "No desktop-image directive found in the live GRUB theme; background image was copied but"
                    << "is not referenced.";
     }
-    return ok && !writeFailed && referenced;
-}
-
-void MainWindow::unmountAndClean(const QStringList &mountList)
-{
-    for (const auto &mountPoint : std::as_const(mountList)) {
-        // Skip if mount point is already mounted at /boot/efi
-        if (QProcess::execute("findmnt", {"-n", mountPoint, "/boot/efi"}) != 0) {
-            // Extract partition name from mount point path
-            QString partName = mountPoint.section('/', 2, 2);
-            QString efiMount = "/boot/efi/" + partName;
-
-            if (!cmd.procAsRoot("umount", {efiMount})) {
-                qWarning() << "Failed to unmount" << efiMount;
-                continue;
-            }
-
-            if (!cmd.procAsRoot("rmdir", {efiMount})) {
-                qWarning() << "Failed to remove directory" << efiMount;
-            }
-        }
-    }
+    return !writeFailed && referenced;
 }
 
 // Set mouse in the corner and move it to advance splash preview
@@ -1332,7 +1268,7 @@ bool MainWindow::isSystemdEnvironment() const
         return QFile::exists(QStringLiteral("/run/systemd/system"));
     }
 
-    const QString rootPath = tempDir.path();
+    const QString rootPath = mountRoot;
 
     const auto hasSystemdBinary = [&](const QString &relativePath) {
         return QFile::exists(rootPath + relativePath);
@@ -1569,13 +1505,13 @@ void MainWindow::cleanup()
     qDebug() << "Running MXBO cleanup code";
     cmd.clearCancelRequest();
     if (chroot.isEmpty()) {
-        if (!tempDir.autoRemove()) {
-            QDir().rmdir(tempDir.path());
+        if (!mountRoot.isEmpty()) {
+            cmd.procAsRoot("rmdir", {mountRoot});
         }
         return;
     }
 
-    const QString path = tempDir.path();
+    const QString path = mountRoot;
     if (path.isEmpty()) {
         return;
     }
@@ -1601,7 +1537,7 @@ void MainWindow::cleanup()
         qWarning() << "Failed to unmount" << path;
         return;
     }
-    if (!QDir().rmdir(path)) {
+    if (!cmd.procAsRoot("rmdir", {path})) {
         qWarning() << "Failed to remove directory" << path;
     }
 
@@ -1661,19 +1597,19 @@ void MainWindow::addGrubLine(const QString &item)
 
 void MainWindow::createChrootEnv(const QString &root)
 {
-    if (!tempDir.isValid()) {
+    if (!cmd.helperProc({"create-target"}, &mountRoot)) {
+        mountRoot.clear();
         QMessageBox::critical(this, tr("Error"), tr("Could not create a temporary folder"));
         exit(EXIT_FAILURE);
     }
 
-    tempDir.setAutoRemove(false);
     if (isLuks("/dev/" + root)) {
-        if (!openLuks("/dev/" + root, tempDir.path())) {
+        if (!openLuks("/dev/" + root, mountRoot)) {
             QMessageBox::critical(this, tr("Cannot continue"), tr("Cannot open LUKS device. Exiting..."));
             cleanup();
             exit(EXIT_FAILURE);
         }
-    } else if (!cmd.procAsRoot("mount", {"/dev/" + root, tempDir.path()})) {
+    } else if (!cmd.procAsRoot("mount", {"/dev/" + root, mountRoot})) {
         QMessageBox::critical(this, tr("Cannot continue"),
                               tr("Cannot create chroot environment, cannot change boot options. Exiting..."));
         cleanup();
@@ -1682,21 +1618,21 @@ void MainWindow::createChrootEnv(const QString &root)
 
     // Root filesystem is mounted from this point on; set chroot now so cleanup() unmounts
     // it (and any bind mounts below) on every remaining failure path, not just on success.
-    chroot = "chroot " + tempDir.path() + " ";
+    chroot = "chroot " + mountRoot + " ";
 
-    const QStringList chrootDirs = {tempDir.path() + "/dev", tempDir.path() + "/sys", tempDir.path() + "/proc",
-                                    tempDir.path() + "/run"};
+    const QStringList chrootDirs = {mountRoot + "/dev", mountRoot + "/sys", mountRoot + "/proc",
+                                    mountRoot + "/run"};
     QStringList mkdirArgs {"-p"};
     mkdirArgs += chrootDirs;
     if (!cmd.procAsRoot("mkdir", mkdirArgs)
-        || !cmd.procAsRoot("mount", {"--rbind", "/dev", tempDir.path() + "/dev"})
-        || !cmd.procAsRoot("mount", {"--make-rslave", tempDir.path() + "/dev"})
-        || !cmd.procAsRoot("mount", {"--rbind", "/sys", tempDir.path() + "/sys"})
-        || !cmd.procAsRoot("mount", {"--make-rslave", tempDir.path() + "/sys"})
-        || !cmd.procAsRoot("mount", {"--rbind", "/proc", tempDir.path() + "/proc"})
-        || !cmd.procAsRoot("mount", {"-t", "tmpfs", "-o", "size=100m,nodev,mode=755", "tmpfs", tempDir.path() + "/run"})
-        || !cmd.procAsRoot("mkdir", {"-p", tempDir.path() + "/run/udev"})
-        || !cmd.procAsRoot("mount", {"--rbind", "/run/udev", tempDir.path() + "/run/udev"})) {
+        || !cmd.procAsRoot("mount", {"--rbind", "/dev", mountRoot + "/dev"})
+        || !cmd.procAsRoot("mount", {"--make-rslave", mountRoot + "/dev"})
+        || !cmd.procAsRoot("mount", {"--rbind", "/sys", mountRoot + "/sys"})
+        || !cmd.procAsRoot("mount", {"--make-rslave", mountRoot + "/sys"})
+        || !cmd.procAsRoot("mount", {"--rbind", "/proc", mountRoot + "/proc"})
+        || !cmd.procAsRoot("mount", {"-t", "tmpfs", "-o", "size=100m,nodev,mode=755", "tmpfs", mountRoot + "/run"})
+        || !cmd.procAsRoot("mkdir", {"-p", mountRoot + "/run/udev"})
+        || !cmd.procAsRoot("mount", {"--rbind", "/run/udev", mountRoot + "/run/udev"})) {
         QMessageBox::critical(this, tr("Cannot continue"),
                               tr("Cannot create chroot environment, cannot change boot options. Exiting..."));
         cleanup();
@@ -1852,41 +1788,7 @@ bool MainWindow::replaceSyslinuxArgs(const QString &args)
             continue;
         }
 
-        // Write to a temporary file using QTemporaryFile
-        QTemporaryFile tempFile(QDir::tempPath() + "/XXXXXX.tmp");
-        if (!tempFile.open()) {
-            qWarning() << "Failed to open temporary file for writing.";
-            ok = false;
-            continue;
-        }
-
-        QTextStream stream(&tempFile);
-        stream.setEncoding(QStringConverter::Utf8);
-        stream << new_list.join('\n') << '\n';
-        stream.flush();
-        const bool streamOk = stream.status() == QTextStream::Ok;
-        const bool flushOk = tempFile.flush();
-        tempFile.close();
-        if (!streamOk || !flushOk) {
-            qWarning() << "Failed to write temporary file for" << configFile;
-            ok = false;
-            continue;
-        }
-
-        // Move the temporary file to the original file
-        QString tempFilePath = tempFile.fileName();
-        if (!cmd.procAsRoot("mv", {tempFilePath, configFile})) {
-            qWarning() << "Failed to move" << tempFilePath << "to" << configFile;
-            ok = false;
-            continue;
-        }
-
-        if (!cmd.procAsRoot("chown", {"root:", configFile}, nullptr, nullptr, QuietMode::Yes)) {
-            qWarning() << "Failed to set ownership of" << configFile;
-            ok = false;
-        }
-        if (!cmd.procAsRoot("chmod", {"644", configFile}, nullptr, nullptr, QuietMode::Yes)) {
-            qWarning() << "Failed to set permissions of" << configFile;
+        if (!writeFileLinesAsRoot(configFile, new_list)) {
             ok = false;
         }
     }
@@ -2274,7 +2176,7 @@ void MainWindow::pushApplyClicked()
                         qWarning() << "Failed to update GRUB configuration.";
                     }
                     if (!cmd.isCancelRequested() && live && !bootLocation.isEmpty()) {
-                        recordStep(cmd.procAsRoot("cp", {"/boot/grub/grub.cfg", bootLocation + "/boot/grub/grub.cfg"}),
+                        recordStep(cmd.helperProc({"copy-live-grub", bootLocation}),
                                    tr("copying the GRUB configuration to the boot media"));
                     }
                 } else {
@@ -2539,7 +2441,7 @@ void MainWindow::pushLogClicked()
         if (rootPath.isEmpty()) {
             logContent = cmd.getOutAsRoot("journalctl", {"-b", "--no-pager"}, QuietMode::Yes);
         } else {
-            const QString journalRootPath = tempDir.path();
+            const QString journalRootPath = mountRoot;
             QString journalDir = journalRootPath + QStringLiteral("/var/log/journal");
             if (!QDir(journalDir).exists()) {
                 journalDir = journalRootPath + QStringLiteral("/run/log/journal");
@@ -2555,19 +2457,19 @@ void MainWindow::pushLogClicked()
     }
 
     if (logContent.isEmpty()) {
-        QString location = rootPath.isEmpty() ? QString() : tempDir.path();
+        QString location = rootPath.isEmpty() ? QString() : mountRoot;
         const bool hasHush = kernelOptions.contains(hushTokenRx);
         location += hasHush ? "/run/rc.log" : "/var/log/boot.log";
 
         if (!QFile::exists(location)) {
-            location = rootPath.isEmpty() ? "/var/log/boot" : tempDir.path() + "/var/log/boot";
+            location = rootPath.isEmpty() ? "/var/log/boot" : mountRoot + "/var/log/boot";
         }
 
         fallbackLocation = location;
 
         if (QFile::exists(location)) {
             const QString helperPath
-                = rootPath.isEmpty() ? location : location.mid(tempDir.path().size());
+                = rootPath.isEmpty() ? location : location.mid(mountRoot.size());
             logContent = cmd.readFileAsRoot(helperPath, QuietMode::Yes, rootPath);
         }
     }

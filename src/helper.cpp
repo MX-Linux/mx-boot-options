@@ -29,6 +29,8 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
+#include <QTemporaryDir>
+#include <QStorageInfo>
 #include <QTemporaryFile>
 #include <QThread>
 
@@ -83,7 +85,6 @@ void printError(const QString &message)
         {"mkdir", {"/usr/bin/mkdir", "/bin/mkdir"}},
         {"mkinitcpio", {"/usr/bin/mkinitcpio"}},
         {"mount", {"/usr/bin/mount", "/bin/mount"}},
-        {"mv", {"/usr/bin/mv", "/bin/mv"}},
         {"pacman", {"/usr/bin/pacman"}},
         {"plymouth", {"/usr/bin/plymouth", "/bin/plymouth"}},
         {"plymouth-set-default-theme",
@@ -290,6 +291,198 @@ void printError(const QString &message)
     return resolveHostBinary(chrootCandidates);
 }
 
+// Mount roots live in /run so a caller cannot rename the directory between
+// validation and the privileged mount, backup or unmount operation.
+QString targetPrefix() {
+    return QStringLiteral("/run/mx-boot-options-%1-").arg(invokingUid());
+}
+
+bool isTargetDirectory(const QString &path) {
+    static const QRegularExpression suffix(QStringLiteral("^[A-Za-z0-9]{6}$"));
+    return path.startsWith(targetPrefix()) && suffix.match(path.mid(targetPrefix().size())).hasMatch();
+}
+
+bool trustedDirectory(const QString &path) {
+    if (!QDir::isAbsolutePath(path) || QDir::cleanPath(path) != path) {
+        return false;
+    }
+    QFileInfo directory(path);
+    while (directory.absoluteFilePath() != "/") {
+        if (!directory.isDir() || directory.isSymLink() || !isSafeFromInvokingUser(directory.absoluteFilePath())) {
+            return false;
+        }
+        directory.setFile(directory.absolutePath());
+    }
+    return true;
+}
+
+QString blockDevice(QString name) {
+    for (const auto &[tag, directory] : {std::pair{"UUID=", "by-uuid"}, {"LABEL=", "by-label"},
+                                         {"PARTUUID=", "by-partuuid"}, {"PARTLABEL=", "by-partlabel"}}) {
+        if (name.startsWith(tag)) {
+            name = "/dev/disk/" + QString::fromLatin1(directory) + "/" + name.mid(qstrlen(tag));
+            break;
+        }
+    }
+    const QString path = QFileInfo(name).canonicalFilePath();
+    struct stat info {};
+    return path.startsWith("/dev/") && ::stat(QFile::encodeName(path).constData(), &info) == 0 && S_ISBLK(info.st_mode)
+        ? path : QString();
+}
+
+QStringList liveRoots() {
+    QStringList roots {"/run/archiso/bootmnt", "/live/boot-dev", "/live/bios-dev", "/live/to-ram"};
+    QFile config("/live/config/initrd.out");
+    if (!config.open(QIODevice::ReadOnly)) {
+        return roots;
+    }
+    QHash<QString, QString> values;
+    while (!config.atEnd()) {
+        const QString line = QString::fromUtf8(config.readLine()).trimmed();
+        QString value = line.section('=', 1).trimmed();
+        if (value.size() >= 2 && value.front() == '"' && value.back() == '"') {
+            value = value.mid(1, value.size() - 2);
+        }
+        values.insert(line.section('=', 0, 0), value);
+    }
+    for (const QString &prefix : {QStringLiteral("BIOS_"), QStringLiteral("BOOT_")}) {
+        const QString mount = values.value(prefix + "MP");
+        if (QDir::isAbsolutePath(mount) && mount != "/" && QDir::cleanPath(mount) == mount) {
+            roots << mount;
+        }
+        QString device = blockDevice(values.value(prefix + "DEV"));
+        if (device.isEmpty() && !values.value(prefix + "UUID").isEmpty()) {
+            device = blockDevice("UUID=" + values.value(prefix + "UUID"));
+        }
+        if (!device.isEmpty()) {
+            for (const auto &volume : QStorageInfo::mountedVolumes()) {
+                if (volume.rootPath() != "/" && blockDevice(QString::fromLocal8Bit(volume.device())) == device) {
+                    roots << volume.rootPath();
+                }
+            }
+        }
+    }
+    return roots;
+}
+
+bool allowedFileCommand(const QString &command, const QStringList &args, const QString &root) {
+    static const QSet<QString> fileCommands {"cp", "rm", "chmod", "chown", "mkdir", "mount", "umount", "rmdir"};
+    if (!fileCommands.contains(command)) {
+        return true;
+    }
+    if (!root.isEmpty() || args.isEmpty()) {
+        return false;
+    }
+    const QString dest = args.last();
+    if (!QDir::isAbsolutePath(dest) || QDir::cleanPath(dest) != dest) {
+        return false;
+    }
+    const QString mountRoot = "/" + dest.section('/', 1, 2);
+    const bool target = isTargetDirectory(mountRoot);
+    const QString relative = target ? dest.mid(mountRoot.size()) : dest;
+    if (command == "cp" || command == "rm" || command == "chmod" || command == "chown") {
+        const QString grub = (target ? mountRoot : QString()) + "/etc/default/grub";
+        const QString backup = grub + ".bak";
+        const auto regularOrAbsent = [](const QString &path) {
+            struct stat info {};
+            if (::lstat(QFile::encodeName(path).constData(), &info) != 0) {
+                return errno == ENOENT;
+            }
+            return S_ISREG(info.st_mode) && info.st_nlink == 1;
+        };
+        if (!trustedDirectory(QFileInfo(grub).absolutePath()) || !regularOrAbsent(grub)
+            || !regularOrAbsent(backup) || !regularOrAbsent(backup + ".0")) {
+            return false;
+        }
+        return (command == "cp" && (args == QStringList{grub, backup} || args == QStringList{backup, backup + ".0"}))
+            || (command == "rm" && args == QStringList{backup})
+            || (command == "chmod" && args == QStringList{"644", backup})
+            || (command == "chown" && args == QStringList{"root:", backup});
+    }
+    if (!target) {
+        if ((command != "mkdir" && command != "mount") || !liveRoots().contains(dest)) {
+            return false;
+        }
+        const QString parent = QFileInfo(dest).absolutePath();
+        if (!trustedDirectory(QDir(parent).canonicalPath()) || QFileInfo(dest).isSymLink()) {
+            return false;
+        }
+        return (command == "mkdir" && args == QStringList{"-p", dest})
+            || (command == "mount" && args.size() == 2 && !blockDevice(args.first()).isEmpty()
+                && trustedDirectory(QDir(dest).canonicalPath()));
+    }
+    const QStringList virtualDirs {mountRoot + "/dev", mountRoot + "/sys", mountRoot + "/proc", mountRoot + "/run"};
+    if (command == "mkdir") {
+        if (args != QStringList{"-p", mountRoot + "/run/udev"} && args != QStringList{"-p"} + virtualDirs) {
+            return false;
+        }
+        for (const QString &dir : args.mid(1)) {
+            if (!trustedDirectory(QFileInfo(dir).absolutePath()) || QFileInfo(dir).isSymLink()) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (!trustedDirectory(dest)) {
+        return false;
+    }
+    if (command == "rmdir") {
+        return relative.isEmpty() && args.size() == 1;
+    }
+    if (command == "umount") {
+        return (relative == "/boot/efi" && args.size() == 1)
+            || ((relative.isEmpty() || virtualDirs.contains(dest)) && args == QStringList{"-R", dest});
+    }
+    if (command == "mount") {
+        return ((relative.isEmpty() || relative == "/boot") && args.size() == 2 && !blockDevice(args.first()).isEmpty())
+            || ((relative == "/dev" || relative == "/sys" || relative == "/proc" || relative == "/run/udev")
+                && args == QStringList{"--rbind", relative, dest})
+            || ((relative == "/dev" || relative == "/sys") && args == QStringList{"--make-rslave", dest})
+            || (relative == "/run" && args == QStringList{"-t", "tmpfs", "-o", "size=100m,nodev,mode=755", "tmpfs", dest});
+    }
+    return false;
+}
+
+int writeLiveFile(const QString &root, const QString &relative, const QByteArray &data) {
+    static const QRegularExpression allowed(QRegularExpression::anchoredPattern(QStringLiteral(
+        R"(/boot/(?:grub/(?:grub\.cfg|config/[^/]+\.cfg|theme/(?:[^/]+\.txt|background\.(?:png|jpe?g|tga)))|syslinux/(?:syslinux\.cfg|readme\.msg)|isolinux/(?:isolinux\.cfg|readme\.msg)))")));
+    if (!liveRoots().contains(root) || !allowed.match(relative).hasMatch()) {
+        return 1;
+    }
+    // Anchor each directory lookup to the previous descriptor. A symlink on
+    // the media must never redirect a privileged write to a host path.
+    const QString actualRoot = QDir(root).canonicalPath();
+    if (actualRoot.isEmpty() || actualRoot == "/" || !trustedDirectory(QFileInfo(actualRoot).absolutePath())) {
+        return 1;
+    }
+    int directory = ::open(QFile::encodeName(actualRoot).constData(), O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    const QStringList parts = relative.split('/', Qt::SkipEmptyParts);
+    for (const QString &part : parts.sliced(0, parts.size() - 1)) {
+        if (directory < 0) {
+            return 1;
+        }
+        const int next = ::openat(directory, QFile::encodeName(part).constData(), O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        ::close(directory);
+        directory = next;
+    }
+    if (directory < 0) {
+        return 1;
+    }
+    const int fd = ::openat(directory, QFile::encodeName(parts.last()).constData(),
+                            O_WRONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | O_CREAT, 0644);
+    ::close(directory);
+    if (fd < 0) {
+        return 1;
+    }
+    struct stat info {};
+    QFile out;
+    const bool ok = ::fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_nlink == 1
+        && out.open(fd, QIODevice::WriteOnly) && out.resize(0) && out.write(data) == data.size() && out.flush();
+    out.close();
+    const bool closed = ::close(fd) == 0;
+    return ok && closed ? 0 : 1;
+}
+
 [[nodiscard]] int runAllowedCommand(const QString &rootPath, const QString &command, const QStringList &commandArgs,
                                     const QByteArray &input = {})
 {
@@ -297,6 +490,11 @@ void printError(const QString &message)
     if (commandIt == allowedCommands().constEnd()) {
         printError(QString("Command is not allowed: %1").arg(command));
         return 127;
+    }
+
+    if (!allowedFileCommand(command, commandArgs, rootPath)) {
+        printError(QStringLiteral("Invalid file operation"));
+        return 1;
     }
 
     const QString resolvedCommand = resolveHostBinary(commandIt.value(), rootPath);
@@ -616,6 +814,26 @@ int main(int argc, char *argv[])
         return 1;
     }
 
+    if (action == "create-target" && rootPath.isEmpty() && remainingArgs.isEmpty()) {
+        QTemporaryDir directory(targetPrefix() + "XXXXXX");
+        if (!directory.isValid()) {
+            return 1;
+        }
+        directory.setAutoRemove(false);
+        writeAndFlush(stdout, QFile::encodeName(directory.path()) + '\n');
+        return 0;
+    }
+    if (action == "write-live" && rootPath.isEmpty() && remainingArgs.size() == 2) {
+        return writeLiveFile(remainingArgs.first(), remainingArgs.last(), readHelperInput());
+    }
+    if (action == "copy-live-grub" && rootPath.isEmpty() && remainingArgs.size() == 1) {
+        QFile config("/boot/grub/grub.cfg");
+        if (!config.open(QIODevice::ReadOnly)) {
+            return 1;
+        }
+        const QByteArray content = config.readAll();
+        return config.error() == QFileDevice::NoError ? writeLiveFile(remainingArgs.first(), "/boot/grub/grub.cfg", content) : 1;
+    }
     if (action == QLatin1String("append-if-missing")) {
         return handleAppendIfMissing(rootPath, remainingArgs);
     }

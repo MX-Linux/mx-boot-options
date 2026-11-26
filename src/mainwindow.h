@@ -26,7 +26,6 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QProgressBar>
-#include <QTemporaryDir>
 #include <QTextEdit>
 #include <QTimer>
 
@@ -103,7 +102,7 @@ private:
     QString user;
     QStringList defaultGrub;
     QStringList grubCfg;
-    QTemporaryDir tempDir;
+    QString mountRoot;
     const QString kernelOptions {readKernelOpts()};
 
     [[nodiscard]] QString readKernelOpts();
@@ -161,6 +160,5 @@ private:
     void setup();
     void setupGrubSettings();
     [[nodiscard]] bool toggleBootlogd(bool enable);
-    void unmountAndClean(const QStringList &mountList);
     bool writeDefaultGrub();
 };

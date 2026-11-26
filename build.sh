@@ -80,19 +80,19 @@ if [ "$DEBIAN_BUILD" = true ]; then
 
     echo "Creating debs directory and moving debian artifacts..."
     mkdir -p debs
-    mv ../*.deb debs/ 2>/dev/null || true
-    mv ../*.changes debs/ 2>/dev/null || true  
-    mv ../*.dsc debs/ 2>/dev/null || true
-    mv ../*.tar.* debs/ 2>/dev/null || true
-    mv ../*.buildinfo debs/ 2>/dev/null || true
-    mv ../*build* debs/ 2>/dev/null || true
+    shopt -s nullglob
+    for artifact in ../mx-boot-options_*.{deb,changes,dsc,tar.*,buildinfo,build}; do
+        if [[ -f "$artifact" ]]; then
+            mv -- "$artifact" debs/
+        fi
+    done
+    shopt -u nullglob
 
     echo "Cleaning build directory and debian artifacts..."
     rm -rf "$BUILD_DIR"
     rm -f debian/*.debhelper.log debian/*.substvars debian/files
     rm -rf debian/.debhelper/ debian/mx-boot-options/ obj-*/
     rm -f translations/*.qm version.h
-    rm -f ../*build* ../*.buildinfo 2>/dev/null || true
 
     echo "Debian package build completed!"
     echo "Debian artifacts moved to debs/ directory"
@@ -150,7 +150,11 @@ if [ "$CLEAN" = true ]; then
     rm -f debian/*.debhelper.log debian/*.substvars debian/files
     rm -rf debian/.debhelper/ debian/mx-boot-options/ obj-*/
     rm -f translations/*.qm version.h
-    rm -f ../*build* ../*.buildinfo 2>/dev/null || true
+    for log in ../mx-boot-options_*.{build,buildinfo}; do
+        if [[ -f "$log" ]]; then
+            rm -f -- "$log"
+        fi
+    done
 fi
 
 # Create build directory

@@ -76,13 +76,10 @@ mx-boot-options/
 
 ## Installation
 
-After building, install with:
+Use the package for your distribution to install the GUI, privileged helper,
+polkit policy, desktop launcher, translations, and help files together.
 
-```bash
-sudo cmake --install build
-```
-
-Or build a Debian package:
+On Debian or MX Linux:
 
 ```bash
 ./build.sh --debian

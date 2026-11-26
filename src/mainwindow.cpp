@@ -36,6 +36,8 @@
 #include <QRegularExpression>
 #include <QLocale>
 #include <QScreen>
+#include <QSignalBlocker>
+#include <QScopedValueRollback>
 #include <QTextStream>
 #include <QTimer>
 
@@ -384,6 +386,14 @@ void MainWindow::setupGrubSettings()
 
 void MainWindow::reloadGrubSettings()
 {
+    const QSignalBlocker menu(ui->comboMenuEntry);
+    const QSignalBlocker timeout(ui->spinBoxTimeout);
+    const QSignalBlocker kernel(ui->textKernel);
+    // Splash and verbosity signals also update dependent widgets. Preserve
+    // their dirty flags while letting those UI updates run.
+    const QScopedValueRollback<bool> kernelDirty(kernelOptionsChanged);
+    const QScopedValueRollback<bool> messageDirty(messagesChanged);
+    const bool applyEnabled = ui->pushApply->isEnabled();
     defaultsLoaded = false;
     defaultGrub.clear();
     grubCfg.clear();
@@ -396,6 +406,7 @@ void MainWindow::reloadGrubSettings()
     } else {
         readDefaultGrub();
     }
+    ui->pushApply->setEnabled(applyEnabled);
 }
 
 void MainWindow::handleSpecialFilesystems()
@@ -2134,6 +2145,10 @@ void MainWindow::setConnections()
 
 void MainWindow::pushApplyClicked()
 {
+    if (!(optionsChanged || splashChanged || messagesChanged || kernelOptionsChanged)) {
+        ui->pushApply->setEnabled(false);
+        return;
+    }
     if (!bootTargetReady()) {
         return;
     }
@@ -2356,6 +2371,7 @@ void MainWindow::pushApplyClicked()
     if (!failedSteps.isEmpty()) {
         ui->pushApply->setEnabled(true);
     } else {
+        ui->pushApply->setEnabled(false);
         optionsChanged = false;
         bootChoiceChanged = false;
         splashChanged = false;

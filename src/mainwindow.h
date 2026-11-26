@@ -107,6 +107,7 @@ private:
     QStringList grubCfg;
     QString mountRoot;
     const QString kernelOptions {readKernelOpts()};
+    QString liveKernelOptions {kernelOptions};
 
     [[nodiscard]] QString readKernelOpts();
     [[nodiscard]] QString targetRootPath() const;

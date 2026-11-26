@@ -2083,7 +2083,7 @@ void MainWindow::processGrubTheme(const QString &line)
 void MainWindow::processKernelCommandLine(QString line)
 {
     const QString cmdline = grubValue(line);
-    const QString effectiveCmdline = live && !installedMode ? kernelOptions : cmdline;
+    const QString effectiveCmdline = live && !installedMode ? liveKernelOptions : cmdline;
     ui->textKernel->setText(effectiveCmdline);
 
     bool hasHush = effectiveCmdline.contains(hushTokenRx);
@@ -2095,6 +2095,9 @@ void MainWindow::processKernelCommandLine(QString line)
     ui->radioVeryDetailedMsg->setChecked(!hasHush && !hasQuiet);
 
     ui->checkBootsplash->setChecked(hasSplash && isInstalled(requiredPlymouthPackages()));
+    if (live && !installedMode) {
+        ui->textKernel->setText(effectiveCmdline);
+    }
 }
 
 // Read kernel line and options from /proc/cmdline
@@ -2191,6 +2194,9 @@ void MainWindow::pushApplyClicked()
     if (!cmd.isCancelRequested() && kernelOptionsChanged) {
         replaceGrubArg("GRUB_CMDLINE_LINUX_DEFAULT", quotedGrubValue(ui->textKernel->text()));
         if (live && !installedMode) {
+            // Keep the user's requested value during refresh, including on a
+            // partial save so that retry submits the same arguments.
+            liveKernelOptions = ui->textKernel->text();
             recordStep(replaceLiveGrubArgs(ui->textKernel->text()),
                        tr("saving the kernel boot arguments to the live media"));
             if (!cmd.isCancelRequested()) {

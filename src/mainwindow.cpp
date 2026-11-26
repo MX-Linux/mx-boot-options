@@ -1494,37 +1494,18 @@ bool MainWindow::writeDefaultGrub()
     }
     const QString rootPath = targetRootPath();
     const QString grubFilePath = rootPath + "/etc/default/grub";
-    const QString backupFilePath = grubFilePath + ".bak";
 
     if (!QFile::exists(grubFilePath)) {
         QMessageBox::critical(this, tr("Error"), tr("Cannot find %1 to update.").arg(grubFilePath));
         return false;
     }
 
-    // Rotate the previous backup out of the way, if one exists. Both steps must succeed before the existing
-    // backup is removed, so a failed rotation never destroys the only prior backup.
-    if (QFile::exists(backupFilePath)) {
-        if (!cmd.procAsRoot("cp", {backupFilePath, backupFilePath + ".0"})) {
-            QMessageBox::critical(
-                this, tr("Error"),
-                tr("Failed to rotate backup %1; leaving the current configuration in place.").arg(backupFilePath));
-            return false;
-        }
-        if (!cmd.procAsRoot("rm", {backupFilePath})) {
-            QMessageBox::critical(
-                this, tr("Error"),
-                tr("Failed to remove old backup %1; leaving the current configuration in place.").arg(backupFilePath));
-            return false;
-        }
+    QStringList backupArgs {"backup-grub"};
+    if (!rootPath.isEmpty()) {
+        backupArgs << "--root" << rootPath;
     }
-
-    // The fresh backup below must succeed before the live file is touched.
-    if (!cmd.procAsRoot("cp", {grubFilePath, backupFilePath})
-        || !cmd.procAsRoot("chown", {"root:", backupFilePath}, nullptr, nullptr, QuietMode::Yes)
-        || !cmd.procAsRoot("chmod", {"644", backupFilePath}, nullptr, nullptr, QuietMode::Yes)) {
-        QMessageBox::critical(
-            this, tr("Error"),
-            tr("Failed to back up %1; leaving the current configuration in place.").arg(grubFilePath));
+    if (!cmd.helperProc(backupArgs)) {
+        QMessageBox::critical(this, tr("Error"), tr("Failed to back up %1.").arg(grubFilePath));
         return false;
     }
 

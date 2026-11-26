@@ -70,9 +70,6 @@ void printError(const QString &message)
 {
     static const QHash<QString, QStringList> commands {
         {"apt-get", {"/usr/bin/apt-get"}},
-        {"chmod", {"/usr/bin/chmod", "/bin/chmod"}},
-        {"chown", {"/usr/bin/chown", "/bin/chown"}},
-        {"cp", {"/usr/bin/cp", "/bin/cp"}},
         {"cryptsetup", {"/usr/sbin/cryptsetup", "/sbin/cryptsetup", "/usr/bin/cryptsetup"}},
         {"dpkg-query", {"/usr/bin/dpkg-query"}},
         {"grub-editenv", {"/usr/bin/grub-editenv", "/sbin/grub-editenv", "/usr/sbin/grub-editenv"}},
@@ -90,7 +87,6 @@ void printError(const QString &message)
         {"plymouth-set-default-theme",
          {"/usr/sbin/plymouth-set-default-theme", "/sbin/plymouth-set-default-theme", "/usr/bin/plymouth-set-default-theme"}},
         {"plymouthd", {"/usr/sbin/plymouthd", "/sbin/plymouthd", "/usr/bin/plymouthd"}},
-        {"rm", {"/usr/bin/rm", "/bin/rm"}},
         {"rmdir", {"/usr/bin/rmdir", "/bin/rmdir"}},
         {"true", {"/usr/bin/true", "/bin/true"}},
         {"umount", {"/usr/bin/umount", "/bin/umount"}},
@@ -370,7 +366,7 @@ QStringList liveRoots() {
 }
 
 bool allowedFileCommand(const QString &command, const QStringList &args, const QString &root) {
-    static const QSet<QString> fileCommands {"cp", "rm", "chmod", "chown", "mkdir", "mount", "umount", "rmdir"};
+    static const QSet<QString> fileCommands {"mkdir", "mount", "umount", "rmdir"};
     if (!fileCommands.contains(command)) {
         return true;
     }
@@ -384,25 +380,6 @@ bool allowedFileCommand(const QString &command, const QStringList &args, const Q
     const QString mountRoot = "/" + dest.section('/', 1, 2);
     const bool target = isTargetDirectory(mountRoot);
     const QString relative = target ? dest.mid(mountRoot.size()) : dest;
-    if (command == "cp" || command == "rm" || command == "chmod" || command == "chown") {
-        const QString grub = (target ? mountRoot : QString()) + "/etc/default/grub";
-        const QString backup = grub + ".bak";
-        const auto regularOrAbsent = [](const QString &path) {
-            struct stat info {};
-            if (::lstat(QFile::encodeName(path).constData(), &info) != 0) {
-                return errno == ENOENT;
-            }
-            return S_ISREG(info.st_mode) && info.st_nlink == 1;
-        };
-        if (!trustedDirectory(QFileInfo(grub).absolutePath()) || !regularOrAbsent(grub)
-            || !regularOrAbsent(backup) || !regularOrAbsent(backup + ".0")) {
-            return false;
-        }
-        return (command == "cp" && (args == QStringList{grub, backup} || args == QStringList{backup, backup + ".0"}))
-            || (command == "rm" && args == QStringList{backup})
-            || (command == "chmod" && args == QStringList{"644", backup})
-            || (command == "chown" && args == QStringList{"root:", backup});
-    }
     if (!target) {
         if ((command != "mkdir" && command != "mount") || !liveRoots().contains(dest)) {
             return false;
@@ -674,12 +651,46 @@ int writeLiveFile(const QString &root, const QString &relative, const QByteArray
     return 0;
 }
 
-// Replaces an already-existing, allowlisted file atomically: the new content is written to and fsynced in a
-// temporary file in the same directory (so the rename below is a same-filesystem, all-or-nothing swap), given
-// root:root/0644 ownership matching the file it replaces, then renamed over the target. On any failure before
-// the rename, the original file is left untouched and the normal failure code is returned. If the rename itself
-// succeeds but the directory entry cannot be made durable, EXIT_CODE_WRITE_FILE_DURABILITY_UNCERTAIN is returned
-// instead, since the new content is in place but not guaranteed to survive a crash.
+// Use a new inode even for rotating backups. Existing backup modes and links
+// must not dictate access to the new copy.
+bool copyGrubBackup(const QString &source, const QString &destination) {
+    QFile input(source);
+    struct stat st {};
+    if (!input.open(QIODevice::ReadOnly) || ::fstat(input.handle(), &st) != 0 || !S_ISREG(st.st_mode)) {
+        return false;
+    }
+    QTemporaryFile temp(QFileInfo(destination).absolutePath() + "/.mxbo-backup.XXXXXX");
+    if (!temp.open()) {
+        return false;
+    }
+    const QByteArray data = input.readAll();
+    if (input.error() != QFileDevice::NoError || temp.write(data) != data.size() || !temp.flush()
+        || ::fchown(temp.handle(), st.st_uid, st.st_gid) != 0 || ::fchmod(temp.handle(), st.st_mode & 07777) != 0
+        || ::fsync(temp.handle()) != 0) {
+        return false;
+    }
+    const QByteArray from = QFile::encodeName(temp.fileName());
+    if (::rename(from.constData(), QFile::encodeName(destination).constData()) != 0) {
+        return false;
+    }
+    temp.setAutoRemove(false);
+    return true;
+}
+
+int backupGrub(const QString &root) {
+    const QString source = pathInTarget(root, "/etc/default/grub");
+    const QString backup = source + ".bak";
+    if (!trustedDirectory(QFileInfo(source).absolutePath()) || QFileInfo(source).isSymLink()
+        || QFileInfo(backup).isSymLink()) {
+        return 1;
+    }
+    if (QFileInfo::exists(backup) && !copyGrubBackup(backup, backup + ".0")) {
+        return 1;
+    }
+    return copyGrubBackup(source, backup) ? 0 : 1;
+}
+
+// Replace the defaults atomically, preserving their original ownership and mode.
 [[nodiscard]] int handleWriteFile(const QString &rootPath, const QStringList &args, const QByteArray &content)
 {
     if (args.size() != 1) {
@@ -708,6 +719,11 @@ int writeLiveFile(const QString &root, const QString &relative, const QByteArray
         return 1;
     }
 
+    struct stat original {};
+    if (::stat(QFile::encodeName(canonicalPath).constData(), &original) != 0 || !S_ISREG(original.st_mode)) {
+        return 1;
+    }
+
     const QString dirPath = QFileInfo(canonicalPath).absolutePath();
     QTemporaryFile tmpFile(dirPath + "/.mxbo-write.XXXXXX");
     tmpFile.setAutoRemove(false);
@@ -721,7 +737,8 @@ int writeLiveFile(const QString &root, const QString &relative, const QByteArray
 
     const QByteArray tmpPathUtf8 = tmpPath.toUtf8();
     if (ok) {
-        ok = ::chmod(tmpPathUtf8.constData(), 0644) == 0 && ::chown(tmpPathUtf8.constData(), 0, 0) == 0;
+        ok = ::fchown(tmpFile.handle(), original.st_uid, original.st_gid) == 0
+            && ::fchmod(tmpFile.handle(), original.st_mode & 07777) == 0;
     }
     if (ok) {
         // chmod/chown do not touch file data, but fsync again after them so the rename below is never
@@ -819,6 +836,9 @@ int main(int argc, char *argv[])
         return 1;
     }
 
+    if (action == "backup-grub" && remainingArgs.isEmpty()) {
+        return backupGrub(rootPath);
+    }
     if (action == "create-target" && rootPath.isEmpty() && remainingArgs.isEmpty()) {
         QTemporaryDir directory(targetPrefix() + "XXXXXX");
         if (!directory.isValid()) {

@@ -183,6 +183,15 @@ update_aur_package() {
         exit 1
     fi
 
+    if [[ "$(git -C "$AUR_DIR" rev-parse --show-toplevel)" != "$(realpath "$AUR_DIR")" ]]; then
+        print_error "$AUR_DIR must be a separate checkout"
+        return 1
+    fi
+    if ! git -C "$AUR_DIR" diff --cached --quiet; then
+        print_error "The AUR checkout has staged changes. Release preparation stopped."
+        return 1
+    fi
+
     local pkgbuild="$AUR_DIR/PKGBUILD"
     local srcinfo="$AUR_DIR/.SRCINFO"
 
@@ -265,16 +274,15 @@ update_aur_package() {
     # Check if there are any changes to commit
     print_step "Checking for AUR package changes..."
 
-    if git -C "$AUR_DIR" diff --quiet && git -C "$AUR_DIR" diff --staged --quiet; then
+    if git -C "$AUR_DIR" diff --quiet HEAD -- PKGBUILD .SRCINFO; then
         print_warning "No changes in AUR package - skipping commit"
     else
         print_step "Committing AUR package changes..."
 
-        # Add all changes
-        git -C "$AUR_DIR" add .
+        git -C "$AUR_DIR" add -- PKGBUILD .SRCINFO
 
         # Commit changes
-        git -C "$AUR_DIR" commit -m "$annotation"
+        git -C "$AUR_DIR" commit -m "$annotation" -- PKGBUILD .SRCINFO
 
         print_success "AUR package updated and committed"
         echo

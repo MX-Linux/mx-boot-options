@@ -653,9 +653,12 @@ int writeLiveFile(const QString &root, const QString &relative, const QByteArray
     if (!appendedContent.endsWith('\n')) {
         appendedContent.append('\n');
     }
-    file.write(appendedContent);
+    if (file.write(appendedContent) != appendedContent.size() || !file.flush()) {
+        printError(QString("Failed to append to %1: %2").arg(path, file.errorString()));
+        return 1;
+    }
     file.close();
-    return 0;
+    return file.error() == QFileDevice::NoError ? 0 : 1;
 }
 
 // Use a new inode even for rotating backups. Existing backup modes and links

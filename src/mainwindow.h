@@ -110,6 +110,7 @@ private:
 
     [[nodiscard]] QString readKernelOpts();
     [[nodiscard]] QString targetRootPath() const;
+    [[nodiscard]] bool targetFileExists(const QString &path) const;
     [[nodiscard]] QString selectPartition(const QStringList &list);
     [[nodiscard]] QStringList getLinuxPartitions();
     [[nodiscard]] bool inVirtualMachine();

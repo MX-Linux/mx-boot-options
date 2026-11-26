@@ -44,6 +44,7 @@
 
 #include <chrono>
 #include <cerrno>
+#include <filesystem>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -1111,6 +1112,52 @@ QString MainWindow::targetRootPath() const
     return chroot.isEmpty() ? QString() : chroot.section(' ', 1, 1);
 }
 
+bool MainWindow::targetFileExists(const QString &path) const {
+    if (!QDir::isAbsolutePath(path)) {
+        return false;
+    }
+    const QString root = targetRootPath();
+    if (root.isEmpty()) {
+        return QFileInfo(path).isFile();
+    }
+
+    // An absolute symlink on the mounted installation starts at its root.
+    QStringList remaining = path.split('/', Qt::SkipEmptyParts);
+    QStringList resolved;
+    int links = 0;
+    while (!remaining.isEmpty()) {
+        const QString part = remaining.takeFirst();
+        if (part == ".") {
+            continue;
+        }
+        if (part == "..") {
+            if (!resolved.isEmpty()) {
+                resolved.removeLast();
+            }
+            continue;
+        }
+        resolved << part;
+        const QFileInfo info(root + '/' + resolved.join('/'));
+        if (info.isSymLink()) {
+            std::error_code error;
+            const auto target = std::filesystem::read_symlink(QFile::encodeName(info.filePath()).constData(), error);
+            if (error || ++links > 40) {
+                return false;
+            }
+            resolved.removeLast();
+            if (target.is_absolute()) {
+                resolved.clear();
+            }
+            remaining = QFile::decodeName(target.c_str()).split('/', Qt::SkipEmptyParts) + remaining;
+        } else if (remaining.isEmpty()) {
+            return info.isFile();
+        } else if (!info.isDir()) {
+            return false;
+        }
+    }
+    return false;
+}
+
 MainWindow::PackageManager MainWindow::detectPackageManager() const
 {
     const QString rootPath = targetRootPath();
@@ -2012,7 +2059,7 @@ void MainWindow::processGrubTheme(const QString &line)
     const QString themePath = grubValue(line);
     ui->pushThemeFile->setText(themePath);
     ui->pushThemeFile->setProperty("file", themePath);
-    bool themeExists = QFile::exists(themePath);
+    bool themeExists = targetFileExists(themePath);
     ui->pushThemeFile->setEnabled(themeExists);
     ui->checkGrubTheme->setChecked(themeExists);
 }
@@ -2150,7 +2197,7 @@ void MainWindow::pushApplyClicked()
         const QString bgFilePath = ui->pushBgFile->property("file").toString();
         const QString themeFilePath = ui->pushThemeFile->property("file").toString();
 
-        if (ui->checkBackground->isChecked() && QFile::exists(bgFilePath)) {
+        if (ui->checkBackground->isChecked() && targetFileExists(bgFilePath)) {
             if (!replaceGrubArg("export GRUB_MENU_PICTURE", quotedGrubValue(bgFilePath))) {
                 // Uncomments a previously disabled line with the same image in place, or appends a new one.
                 enableGrubLine("export GRUB_MENU_PICTURE=" + quotedGrubValue(bgFilePath));
@@ -2159,7 +2206,7 @@ void MainWindow::pushApplyClicked()
             disableGrubLine("export GRUB_MENU_PICTURE");
         }
 
-        if (ui->checkGrubTheme->isChecked() && QFile::exists(themeFilePath)) {
+        if (ui->checkGrubTheme->isChecked() && targetFileExists(themeFilePath)) {
             if (!replaceGrubArg("GRUB_THEME", quotedGrubValue(themeFilePath))) {
                 addGrubLine("GRUB_THEME=" + quotedGrubValue(themeFilePath));
             }
@@ -2390,7 +2437,12 @@ void MainWindow::btnBgFileClicked()
 
     if (!selected.isEmpty()) {
         if (!chroot.isEmpty()) {
-            selected.remove(chroot.section(' ', 1, 1));
+            const QString target = targetRootPath();
+            if (!selected.startsWith(target + '/')) {
+                QMessageBox::warning(this, tr("Invalid file"), tr("Choose a file inside the selected installation."));
+                return;
+            }
+            selected = selected.mid(target.size());
         }
         ui->pushBgFile->setText(selected);
         ui->pushBgFile->setProperty("file", selected);
@@ -2753,7 +2805,12 @@ void MainWindow::btnThemeFileClicked()
 
     if (!selected.isEmpty()) {
         if (!chroot.isEmpty()) {
-            selected.remove(chroot.section(' ', 1, 1));
+            const QString target = targetRootPath();
+            if (!selected.startsWith(target + '/')) {
+                QMessageBox::warning(this, tr("Invalid file"), tr("Choose a file inside the selected installation."));
+                return;
+            }
+            selected = selected.mid(target.size());
         }
         ui->pushThemeFile->setText(selected);
         ui->pushThemeFile->setProperty("file", selected);

@@ -1551,7 +1551,7 @@ QStringList MainWindow::getLinuxPartitions()
               .split('\n', Qt::SkipEmptyParts);
     // Get PARTTYPE for all candidate partitions in one call instead of N per-partition calls
     const QStringList partTypeLines
-        = cmd.getOutAsRoot("lsblk", {"-ln", "-o", "NAME,PARTTYPE"}, QuietMode::Yes)
+        = cmd.getOutAsRoot("lsblk", {"-rn", "-o", "NAME,PARTTYPE"}, QuietMode::Yes)
               .split('\n', Qt::SkipEmptyParts);
     QHash<QString, QString> partTypes;
     partTypes.reserve(partTypeLines.size());

@@ -138,6 +138,20 @@ bool Cmd::writeFileAsRoot(const QString &path, const QByteArray &content, const 
     return result;
 }
 
+bool Cmd::readJournal(const QStringList &args, QString &output) {
+    output.clear();
+    if (state() != QProcess::NotRunning) {
+        return false;
+    }
+    QByteArray data;
+    QScopedValueRollback<QByteArray *> capture(capturedStdout, &data);
+    if (!procAsRoot("journalctl", args, nullptr, nullptr, QuietMode::Yes)) {
+        return false;
+    }
+    output = QString::fromUtf8(data);
+    return true;
+}
+
 bool Cmd::previewPlymouthAsRoot(QuietMode quiet)
 {
     return helperProc({"preview-plymouth"}, nullptr, nullptr, quiet);

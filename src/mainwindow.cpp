@@ -2595,7 +2595,9 @@ void MainWindow::pushLogClicked()
     const bool systemdEnv = isSystemdEnvironment();
     if (systemdEnv) {
         if (rootPath.isEmpty()) {
-            logContent = cmd.getOutAsRoot("journalctl", {"-b", "--no-pager"}, QuietMode::Yes);
+            if (!cmd.readJournal({"-b", "--no-pager"}, logContent)) {
+                qWarning() << "Failed to read the boot journal";
+            }
         } else {
             const QString journalRootPath = mountRoot;
             QString journalDir = journalRootPath + QStringLiteral("/var/log/journal");
@@ -2604,10 +2606,9 @@ void MainWindow::pushLogClicked()
             }
             if (QDir(journalDir).exists()) {
                 offlineJournalDir = journalDir;
-                logContent = cmd.getOutAsRoot("journalctl",
-                                              {QStringLiteral("--directory=%1").arg(journalDir), "-b", "--no-pager",
-                                               QStringLiteral("--root=%1").arg(journalRootPath)},
-                                              QuietMode::Yes);
+                if (!cmd.readJournal({QStringLiteral("--directory=%1").arg(journalDir), "-b", "--no-pager"}, logContent)) {
+                    qWarning() << "Failed to read the boot journal in" << journalDir;
+                }
             }
         }
     }

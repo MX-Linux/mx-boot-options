@@ -44,6 +44,7 @@ public:
                          QuietMode quiet = QuietMode::No, bool *durabilityUncertain = nullptr);
     bool helperProc(const QStringList &helperArgs, QString *output = nullptr, const QByteArray *input = nullptr,
                     QuietMode quiet = QuietMode::No, int timeoutMs = DefaultTimeoutMs);
+    [[nodiscard]] bool readJournal(const QStringList &args, QString &output);
     bool previewPlymouthAsRoot(QuietMode quiet = QuietMode::No);
 
 signals:

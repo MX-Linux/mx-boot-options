@@ -1410,7 +1410,7 @@ void MainWindow::appendLogWithColors(QTextEdit *textEdit, const QString &logCont
     }
 }
 
-void MainWindow::installSplash()
+bool MainWindow::installSplash()
 {
     cmd.clearCancelRequest();
     auto *progress = new QProgressDialog(this);
@@ -1436,7 +1436,7 @@ void MainWindow::installSplash()
         bar = nullptr;
         progress->deleteLater();
         QMessageBox::critical(this, tr("Error"), tr("Failed to update package sources."));
-        return;
+        return false;
     }
 
     const QStringList packages = requiredPlymouthPackages();
@@ -1448,8 +1448,7 @@ void MainWindow::installSplash()
         bar = nullptr;
         progress->deleteLater();
         QMessageBox::critical(this, tr("Error"), tr("Could not install the bootsplash."));
-        ui->checkBootsplash->setChecked(false);
-        return;
+        return false;
     }
 
     disconnect(progress, &QProgressDialog::canceled, &cmd, &Cmd::cancel);
@@ -1457,6 +1456,7 @@ void MainWindow::installSplash()
     bar = nullptr;
     progress->deleteLater();
     QMessageBox::information(this, tr("Success"), tr("Bootsplash installed successfully."));
+    return true;
 }
 
 // Detect Virtual Machine to let user know Plymouth is not fully functional
@@ -2430,12 +2430,12 @@ void MainWindow::comboBootsplashClicked(bool checked)
                 = QMessageBox::question(this, tr("Plymouth packages not installed"),
                                         tr("Plymouth packages are not currently installed.\nOK to go ahead and "
                                            "install them?"));
-            if (response == QMessageBox::No) {
+            if (response == QMessageBox::No || !installSplash()) {
+                cmd.clearCancelRequest();
                 ui->checkBootsplash->setChecked(false);
-                ui->radioLimitedMsg->setVisible(!checked);
+                ui->radioLimitedMsg->setVisible(true);
                 return;
             }
-            installSplash();
             justInstalled = true;
         }
 
@@ -2444,6 +2444,19 @@ void MainWindow::comboBootsplashClicked(bool checked)
             ui->radioDetailedMsg->setChecked(true);
         }
     }
+
+    QString line = ui->textKernel->text();
+    if (checked) {
+        line.replace(noSplashTokenRx, " ");
+        if (!line.contains(splashTokenRx)) {
+            line.append(line.isEmpty() ? "splash" : " splash");
+        }
+    } else {
+        line.replace(splashTokenRx, " ");
+    }
+
+    ui->textKernel->setText(line.trimmed());
+    kernelOptionsChanged = true;
 
     splashChanged = true;
     ui->pushApply->setEnabled(true);
@@ -2564,21 +2577,12 @@ void MainWindow::comboBootsplashToggled(bool checked)
         ui->pushPreview->setToolTip("");
     }
 
-    QString line = ui->textKernel->text();
-    if (checked) {
+    if (checked && isInstalled(requiredPlymouthPackages())) {
         loadPlymouthThemes();
-        line.replace(noSplashTokenRx, " ");
-        if (!line.contains(splashTokenRx)) {
-            line.append(line.isEmpty() ? "splash" : " splash");
-        }
     } else {
         ui->comboTheme->clear();
         ui->pushPreview->setDisabled(true);
-        line.replace(splashTokenRx, " ");
     }
-
-    ui->textKernel->setText(line.trimmed());
-    kernelOptionsChanged = true;
 }
 
 void MainWindow::pushLogClicked()

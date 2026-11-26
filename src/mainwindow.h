@@ -149,7 +149,7 @@ private:
     void enableGrubLine(const QString &item);
     void handleLiveSystem();
     void handleSpecialFilesystems();
-    void installSplash();
+    [[nodiscard]] bool installSplash();
     void loadPlymouthThemes();
     void processGrubDefault(const QString &line);
     void processGrubTheme(const QString &line);

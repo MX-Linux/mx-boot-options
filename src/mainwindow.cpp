@@ -1567,11 +1567,15 @@ QStringList MainWindow::getLinuxPartitions()
 void MainWindow::cleanup()
 {
     qDebug() << "Running MXBO cleanup code";
+    cmd.clearCancelRequest();
     if (chroot.isEmpty()) {
+        if (!tempDir.autoRemove()) {
+            QDir().rmdir(tempDir.path());
+        }
         return;
     }
 
-    const QString path = chroot.section(' ', 1, 1);
+    const QString path = tempDir.path();
     if (path.isEmpty()) {
         return;
     }
@@ -1595,8 +1599,9 @@ void MainWindow::cleanup()
     // Finally unmount and remove the chroot directory
     if (!cmd.procAsRoot("umount", {"-R", path})) {
         qWarning() << "Failed to unmount" << path;
+        return;
     }
-    if (!cmd.procAsRoot("rmdir", {path})) {
+    if (!QDir().rmdir(path)) {
         qWarning() << "Failed to remove directory" << path;
     }
 
@@ -1661,6 +1666,7 @@ void MainWindow::createChrootEnv(const QString &root)
         exit(EXIT_FAILURE);
     }
 
+    tempDir.setAutoRemove(false);
     if (isLuks("/dev/" + root)) {
         if (!openLuks("/dev/" + root, tempDir.path())) {
             QMessageBox::critical(this, tr("Cannot continue"), tr("Cannot open LUKS device. Exiting..."));

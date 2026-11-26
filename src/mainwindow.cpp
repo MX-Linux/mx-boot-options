@@ -1792,6 +1792,12 @@ bool MainWindow::replaceGrubArg(const QString &key, const QString &item)
     return replaced;        // Return whether a replacement occurred
 }
 
+void MainWindow::setGrubArg(const QString &key, const QString &value) {
+    if (!replaceGrubArg(key, value)) {
+        addGrubLine(key + '=' + value);
+    }
+}
+
 bool MainWindow::replaceLiveGrubArgs(const QString &args)
 {
     if (!QFile::exists("/usr/local/bin/live-grubsave") && !QFile::exists("/usr/bin/live-grubsave")) {
@@ -2192,7 +2198,9 @@ void MainWindow::pushApplyClicked()
     };
 
     if (!cmd.isCancelRequested() && kernelOptionsChanged) {
-        replaceGrubArg("GRUB_CMDLINE_LINUX_DEFAULT", quotedGrubValue(ui->textKernel->text()));
+        if (installedMode) {
+            setGrubArg("GRUB_CMDLINE_LINUX_DEFAULT", quotedGrubValue(ui->textKernel->text()));
+        }
         if (live && !installedMode) {
             // Keep the user's requested value during refresh, including on a
             // partial save so that retry submits the same arguments.
@@ -2255,11 +2263,11 @@ void MainWindow::pushApplyClicked()
                            tr("setting the one-time boot entry"));
             }
         } else {
-            replaceGrubArg("GRUB_DEFAULT", "\"" + grub_entry + '"');
+            setGrubArg("GRUB_DEFAULT", "\"" + grub_entry + '"');
         }
 
         if (!cmd.isCancelRequested() && ui->checkSaveDefault->isChecked()) {
-            replaceGrubArg("GRUB_DEFAULT", "saved");
+            setGrubArg("GRUB_DEFAULT", "saved");
             enableGrubLine("GRUB_SAVEDEFAULT=true");
             if (bootChoiceChanged) {
                 recordStep(cmd.procAsRootInTarget(rootPath, "grub-set-default", {grub_entry}),
@@ -2269,8 +2277,8 @@ void MainWindow::pushApplyClicked()
             disableGrubLine("GRUB_SAVEDEFAULT=true");
         }
 
-        if (!cmd.isCancelRequested() && !replaceGrubArg("GRUB_TIMEOUT", QString::number(ui->spinBoxTimeout->value()))) {
-            addGrubLine("GRUB_TIMEOUT=" + QString::number(ui->spinBoxTimeout->value()));
+        if (!cmd.isCancelRequested()) {
+            setGrubArg("GRUB_TIMEOUT", QString::number(ui->spinBoxTimeout->value()));
         }
     }
 

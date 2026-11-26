@@ -140,6 +140,7 @@ private:
     [[nodiscard]] bool installPackages(const QStringList &packages);
     [[nodiscard]] bool runUpdateGrub();
     [[nodiscard]] bool runUpdateInitramfs();
+    void setGrubArg(const QString &key, const QString &value);
     bool replaceGrubArg(const QString &key, const QString &item);
     static void sendMouseEvents();
     void addGrubLine(const QString &item);

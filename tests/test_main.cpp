@@ -29,6 +29,7 @@
 #include <cstdlib>
 
 #include "../src/cmd.h"
+#include "../src/grubvalue.h"
 
 // ── Mini test framework ──────────────────────────────────────────────────
 static int tests_run = 0;
@@ -90,6 +91,14 @@ static const char *current_test = nullptr;
     } while (false)
 
 // ── Cmd: shell-based run() ───────────────────────────────────────────────
+
+TEST(grub_value_round_trip)
+{
+    const QString literal = QString::fromUtf8(R"(acpi_osi="Windows 2015" path=$HOME/back\slash it's fine)");
+    ASSERT_EQ_QSTR(grubValue("KEY=" + quotedGrubValue(literal)), literal);
+    ASSERT_EQ_QSTR(grubValue(R"(KEY='quiet acpi_osi="Windows 2015"' # note)"),
+                   QStringLiteral(R"(quiet acpi_osi="Windows 2015")"));
+}
 
 TEST(cmd_shell_echo)
 {
@@ -235,6 +244,7 @@ int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
 
+    RUN_TEST(grub_value_round_trip);
     RUN_TEST(cmd_shell_echo);
     RUN_TEST(cmd_shell_empty_output);
     RUN_TEST(cmd_shell_false_returns_false);

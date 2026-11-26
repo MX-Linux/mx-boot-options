@@ -40,6 +40,7 @@
 #include <QTimer>
 
 #include "about.h"
+#include "grubvalue.h"
 
 #include <chrono>
 #include <cerrno>
@@ -1882,7 +1883,7 @@ void MainWindow::readDefaultGrub()
         } else if (line.startsWith("GRUB_TIMEOUT=")) {
             ui->spinBoxTimeout->setValue(line.section('=', 1).remove(QRegularExpression("[\"']")).toInt());
         } else if (line.startsWith("export GRUB_MENU_PICTURE=")) {
-            QString picturePath = line.section('=', 1).remove('"');
+            QString picturePath = grubValue(line);
             ui->pushBgFile->setText(picturePath);
             ui->pushBgFile->setProperty("file", picturePath);
             ui->checkBackground->setChecked(true);
@@ -1890,7 +1891,7 @@ void MainWindow::readDefaultGrub()
         } else if (line.startsWith("#export GRUB_MENU_PICTURE=")
                    && ui->pushBgFile->property("file").toString().isEmpty()) {
             // Remember the image from a disabled background line so re-enabling does not require re-picking it.
-            QString picturePath = line.section('=', 1).remove('"');
+            QString picturePath = grubValue(line);
             ui->pushBgFile->setText(picturePath);
             ui->pushBgFile->setProperty("file", picturePath);
         } else if (line.startsWith("GRUB_THEME=")) {
@@ -1933,7 +1934,7 @@ void MainWindow::processGrubDefault(const QString &line)
 
 void MainWindow::processGrubTheme(const QString &line)
 {
-    const QString themePath = line.section('=', 1).remove('"');
+    const QString themePath = grubValue(line);
     ui->pushThemeFile->setText(themePath);
     ui->pushThemeFile->setProperty("file", themePath);
     bool themeExists = QFile::exists(themePath);
@@ -1943,7 +1944,7 @@ void MainWindow::processGrubTheme(const QString &line)
 
 void MainWindow::processKernelCommandLine(QString line)
 {
-    const QString cmdline = line.remove("GRUB_CMDLINE_LINUX_DEFAULT=").remove(QRegularExpression("[\"']"));
+    const QString cmdline = grubValue(line);
     const QString effectiveCmdline = live && !installedMode ? kernelOptions : cmdline;
     ui->textKernel->setText(effectiveCmdline);
 
@@ -2044,7 +2045,7 @@ void MainWindow::pushApplyClicked()
     };
 
     if (!cmd.isCancelRequested() && kernelOptionsChanged) {
-        replaceGrubArg("GRUB_CMDLINE_LINUX_DEFAULT", "\"" + ui->textKernel->text() + "\"");
+        replaceGrubArg("GRUB_CMDLINE_LINUX_DEFAULT", quotedGrubValue(ui->textKernel->text()));
         if (live && !installedMode) {
             recordStep(replaceLiveGrubArgs(ui->textKernel->text()),
                        tr("saving the kernel boot arguments to the live media"));
@@ -2073,17 +2074,17 @@ void MainWindow::pushApplyClicked()
         const QString themeFilePath = ui->pushThemeFile->property("file").toString();
 
         if (ui->checkBackground->isChecked() && QFile::exists(bgFilePath)) {
-            if (!replaceGrubArg("export GRUB_MENU_PICTURE", "\"" + bgFilePath + "\"")) {
+            if (!replaceGrubArg("export GRUB_MENU_PICTURE", quotedGrubValue(bgFilePath))) {
                 // Uncomments a previously disabled line with the same image in place, or appends a new one.
-                enableGrubLine("export GRUB_MENU_PICTURE=\"" + bgFilePath + "\"");
+                enableGrubLine("export GRUB_MENU_PICTURE=" + quotedGrubValue(bgFilePath));
             }
         } else if (!ui->checkBackground->isChecked()) {
             disableGrubLine("export GRUB_MENU_PICTURE");
         }
 
         if (ui->checkGrubTheme->isChecked() && QFile::exists(themeFilePath)) {
-            if (!replaceGrubArg("GRUB_THEME", "\"" + themeFilePath + "\"")) {
-                addGrubLine("GRUB_THEME=\"" + themeFilePath + "\"");
+            if (!replaceGrubArg("GRUB_THEME", quotedGrubValue(themeFilePath))) {
+                addGrubLine("GRUB_THEME=" + quotedGrubValue(themeFilePath));
             }
         } else if (ui->checkGrubTheme->isVisible() && !ui->checkGrubTheme->isChecked()) {
             disableGrubLine("GRUB_THEME=");

@@ -2120,7 +2120,7 @@ void MainWindow::pushApplyClicked()
             recordStep(applyLiveGrubBackground(liveBgPath), tr("saving the live boot menu background image"));
         }
     } else if (!cmd.isCancelRequested() && optionsChanged && installedMode) {
-        recordStep(cmd.procAsRoot("grub-editenv", {"/boot/grub/grubenv", "unset", "next_entry"}),
+        recordStep(cmd.procAsRootInTarget(rootPath, "grub-editenv", {"/boot/grub/grubenv", "unset", "next_entry"}),
                    tr("clearing the pending one-time boot entry"));
 
         const QString bgFilePath = ui->pushBgFile->property("file").toString();

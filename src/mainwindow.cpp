@@ -1865,8 +1865,11 @@ bool MainWindow::replaceSyslinuxArgs(const QString &args)
             }
 
             if (inLiveSection && line.trimmed().startsWith("KERNEL")) {
-                QString bootImage = args.section("BOOT_IMAGE=", 1, 1).section(' ', 0, 0);
-                line = line.left(line.indexOf("KERNEL") + 7) + bootImage;
+                static const QRegularExpression imageArg(QStringLiteral(R"((?:^|\s)BOOT_IMAGE=([^\s]+))"));
+                const auto match = imageArg.match(args);
+                if (match.hasMatch()) {
+                    line = "KERNEL " + match.captured(1);
+                }
             }
 
             new_list << line;

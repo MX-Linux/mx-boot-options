@@ -1645,6 +1645,12 @@ void MainWindow::createChrootEnv(const QString &root)
     // it (and any bind mounts below) on every remaining failure path, not just on success.
     chroot = "chroot " + mountRoot + " ";
 
+    if (!mountBoot(mountRoot)) {
+        QMessageBox::critical(this, tr("Cannot continue"), tr("Cannot mount the selected installation's boot filesystem."));
+        cleanup();
+        exit(EXIT_FAILURE);
+    }
+
     const QStringList chrootDirs = {mountRoot + "/dev", mountRoot + "/sys", mountRoot + "/proc",
                                     mountRoot + "/run"};
     QStringList mkdirArgs {"-p"};
@@ -2780,14 +2786,7 @@ bool MainWindow::openLuks(const QString &partition, const QString &path)
         cmd.procAsRoot("cryptsetup", {"close", mapper});
         return false;
     }
-    // Root mount succeeded; record it now so cleanup() can unmount the root and close the
-    // mapping if mountBoot() fails below, instead of leaking either while createChrootEnv()
-    // still thinks nothing is mounted.
-    chroot = "chroot " + path + " ";
     luksMapper = mapper;
-    if (!mountBoot(path)) {
-        return false;
-    }
     return true;
 }
 
@@ -2814,11 +2813,13 @@ bool MainWindow::mountBoot(const QString &path)
             break;
         }
     }
+    if (fstab.error() != QFileDevice::NoError) {
+        return false;
+    }
     fstab.close();
 
     if (bootPartition.isEmpty()) {
-        qWarning() << "No separate /boot partition found in /etc/fstab";
-        return false;
+        return true;
     }
 
     // If UUID is used, convert to device name

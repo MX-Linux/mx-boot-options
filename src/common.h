@@ -29,3 +29,6 @@ const QString starting_home {qEnvironmentVariable("HOME")};
 // original file was left untouched) so callers can report accurately instead of claiming the
 // previous configuration is still in place.
 constexpr int EXIT_CODE_WRITE_FILE_DURABILITY_UNCERTAIN = 2;
+
+// Keep helper and child statuses distinct from pkexec authorization failures (126/127).
+constexpr int EXIT_CODE_HELPER_UNAVAILABLE = 125;

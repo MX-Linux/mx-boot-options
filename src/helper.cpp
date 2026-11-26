@@ -168,7 +168,7 @@ void printError(const QString &message)
     process.start(program, args, QIODevice::ReadWrite);
     if (!process.waitForStarted(30000)) {
         result.standardError = QString("Failed to start %1").arg(program).toUtf8();
-        result.exitCode = 127;
+        result.exitCode = EXIT_CODE_HELPER_UNAVAILABLE;
         return result;
     }
 
@@ -191,6 +191,9 @@ void printError(const QString &message)
     result.exitStatus = process.exitStatus();
     if (!result.timedOut) {
         result.exitCode = process.exitCode();
+    }
+    if (result.exitCode == 126 || result.exitCode == 127) {
+        result.exitCode = EXIT_CODE_HELPER_UNAVAILABLE;
     }
     result.standardOutput = process.readAllStandardOutput();
     result.standardError = process.readAllStandardError();
@@ -490,7 +493,7 @@ int writeLiveFile(const QString &root, const QString &relative, const QByteArray
     const auto commandIt = allowedCommands().constFind(command);
     if (commandIt == allowedCommands().constEnd()) {
         printError(QString("Command is not allowed: %1").arg(command));
-        return 127;
+        return EXIT_FAILURE;
     }
 
     if (!allowedFileCommand(command, commandArgs, rootPath)) {
@@ -501,7 +504,7 @@ int writeLiveFile(const QString &root, const QString &relative, const QByteArray
     const QString resolvedCommand = resolveHostBinary(commandIt.value(), rootPath);
     if (resolvedCommand.isEmpty()) {
         printError(QString("Command is not available: %1").arg(command));
-        return 127;
+        return EXIT_CODE_HELPER_UNAVAILABLE;
     }
 
     if (rootPath.isEmpty()) {
@@ -511,7 +514,7 @@ int writeLiveFile(const QString &root, const QString &relative, const QByteArray
     const QString chrootBinary = resolveChrootBinary();
     if (chrootBinary.isEmpty()) {
         printError(QStringLiteral("Unable to find chroot executable"));
-        return 127;
+        return EXIT_CODE_HELPER_UNAVAILABLE;
     }
 
     QStringList chrootArgs {rootPath, resolvedCommand};
@@ -575,7 +578,7 @@ int writeLiveFile(const QString &root, const QString &relative, const QByteArray
         const QString executable = resolveHostBinary(allowedCommands().value("dpkg-query"), rootPath);
         if (executable.isEmpty()) {
             printError(QStringLiteral("dpkg-query is not available"));
-            return 127;
+            return EXIT_CODE_HELPER_UNAVAILABLE;
         }
         if (rootPath.isEmpty()) {
             result = runProcess(executable, {"--show", "--showformat=${db:Status-Abbrev}", package});
@@ -583,7 +586,7 @@ int writeLiveFile(const QString &root, const QString &relative, const QByteArray
             const QString chrootBinary = resolveChrootBinary();
             if (chrootBinary.isEmpty()) {
                 printError(QStringLiteral("Unable to find chroot executable"));
-                return 127;
+                return EXIT_CODE_HELPER_UNAVAILABLE;
             }
             result = runProcess(chrootBinary,
                                 {rootPath, executable, "--show", "--showformat=${db:Status-Abbrev}", package});
@@ -596,7 +599,7 @@ int writeLiveFile(const QString &root, const QString &relative, const QByteArray
         const QString executable = resolveHostBinary(allowedCommands().value("pacman"), rootPath);
         if (executable.isEmpty()) {
             printError(QStringLiteral("pacman is not available"));
-            return 127;
+            return EXIT_CODE_HELPER_UNAVAILABLE;
         }
         if (rootPath.isEmpty()) {
             result = runProcess(executable, {"-Q", package});
@@ -604,7 +607,7 @@ int writeLiveFile(const QString &root, const QString &relative, const QByteArray
             const QString chrootBinary = resolveChrootBinary();
             if (chrootBinary.isEmpty()) {
                 printError(QStringLiteral("Unable to find chroot executable"));
-                return 127;
+                return EXIT_CODE_HELPER_UNAVAILABLE;
             }
             result = runProcess(chrootBinary, {rootPath, executable, "-Q", package});
         }

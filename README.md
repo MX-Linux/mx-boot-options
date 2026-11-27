@@ -90,7 +90,7 @@ Or build an Arch Linux package:
 
 ```bash
 ./build.sh --arch
-sudo pacman -U build/*.pkg.tar.zst
+sudo pacman -U build/arch/*.pkg.tar.zst
 ```
 
 ## Development

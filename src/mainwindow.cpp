@@ -38,6 +38,7 @@
 #include <QScreen>
 #include <QSignalBlocker>
 #include <QScopedValueRollback>
+#include <QStandardPaths>
 #include <QTextStream>
 #include <QTimer>
 
@@ -286,7 +287,8 @@ void MainWindow::setupUiElements()
     ui->comboTheme->setDisabled(true);
     ui->pushPreview->setDisabled(true);
     ui->checkEnableFlatmenus->setEnabled(true);
-    ui->pushUefi->setVisible(isUefi() && isInstalled("efibootmgr"));
+    ui->pushUefi->setVisible(isUefi() && isInstalled("efibootmgr")
+                             && !QStandardPaths::findExecutable("uefi-manager").isEmpty());
 
     // Check if splash is enabled in kernel command line
     if (!isSplashEnabled()) {
@@ -2658,9 +2660,20 @@ void MainWindow::pushLogClicked()
 
 void MainWindow::pushUefiClicked()
 {
-    this->hide();
-    QProcess::execute("uefi-manager", {});
-    this->show();
+    const QString manager = QStandardPaths::findExecutable("uefi-manager");
+    if (manager.isEmpty()) {
+        ui->pushUefi->hide();
+        QMessageBox::warning(this, tr("Error"), tr("Cannot find UEFI Manager. Please install uefi-manager."));
+        return;
+    }
+    hide();
+    const int result = QProcess::execute(manager, {});
+    show();
+    if (result == -2) {
+        QMessageBox::warning(this, tr("Error"), tr("Could not start UEFI Manager."));
+    } else if (result == -1) {
+        QMessageBox::warning(this, tr("Error"), tr("UEFI Manager stopped unexpectedly."));
+    }
 }
 
 void MainWindow::comboThemeActivated(int /*unused*/)

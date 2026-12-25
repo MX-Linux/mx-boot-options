@@ -651,6 +651,21 @@ Plymouth bootsplash will work in a limited way, you also won&apos;t be able to p
         <source>Select GRUB theme</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <location filename="../src/mainwindow.cpp" line="2666"/>
+        <source>Cannot find UEFI Manager. Please install uefi-manager.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../src/mainwindow.cpp" line="2673"/>
+        <source>Could not start UEFI Manager.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../src/mainwindow.cpp" line="2675"/>
+        <source>UEFI Manager stopped unexpectedly.</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>QApplication</name>

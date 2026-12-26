@@ -90,7 +90,7 @@ static const char *current_test = nullptr;
         }                                                                   \
     } while (false)
 
-// ── Cmd: shell-based run() ───────────────────────────────────────────────
+// ── GRUB configuration ──────────────────────────────────────────────────
 
 TEST(grub_value_round_trip)
 {
@@ -99,6 +99,24 @@ TEST(grub_value_round_trip)
     ASSERT_EQ_QSTR(grubValue(R"(KEY='quiet acpi_osi="Windows 2015"' # note)"),
                    QStringLiteral(R"(quiet acpi_osi="Windows 2015")"));
 }
+
+TEST(grub_value_reads_one_shell_word)
+{
+    ASSERT_EQ_QSTR(grubValue(R"(export GRUB_MENU_PICTURE=/boot/MX\ Linux/'Dark #1'"/wall=blue.png" # old path)"),
+                   QStringLiteral("/boot/MX Linux/Dark #1/wall=blue.png"));
+    ASSERT_EQ_QSTR(grubValue(R"(GRUB_CMDLINE_LINUX="quiet path=a\b \"two words\" opt=\$HOME" # note)"),
+                   QStringLiteral(R"(quiet path=a\b "two words" opt=$HOME)"));
+    ASSERT_EQ_QSTR(grubValue(R"(GRUB_THEME='/boot/a\b/$USER/theme.txt')"),
+                   QStringLiteral(R"(/boot/a\b/$USER/theme.txt)"));
+}
+
+TEST(grub_value_quotes_shell_metacharacters)
+{
+    ASSERT_EQ_QSTR(quotedGrubValue(QStringLiteral(R"(MX "dark" $HOME `theme` path\)")),
+                   QStringLiteral(R"("MX \"dark\" \$HOME \`theme\` path\\")"));
+}
+
+// ── Cmd: shell-based run() ───────────────────────────────────────────────
 
 TEST(cmd_shell_echo)
 {
@@ -245,6 +263,8 @@ int main(int argc, char *argv[])
     QCoreApplication app(argc, argv);
 
     RUN_TEST(grub_value_round_trip);
+    RUN_TEST(grub_value_reads_one_shell_word);
+    RUN_TEST(grub_value_quotes_shell_metacharacters);
     RUN_TEST(cmd_shell_echo);
     RUN_TEST(cmd_shell_empty_output);
     RUN_TEST(cmd_shell_false_returns_false);

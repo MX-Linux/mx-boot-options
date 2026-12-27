@@ -1796,9 +1796,12 @@ void MainWindow::setGrubArg(const QString &key, const QString &value) {
 
 bool MainWindow::replaceLiveGrubArgs(const QString &args)
 {
-    if (!QFile::exists("/usr/local/bin/live-grubsave") && !QFile::exists("/usr/bin/live-grubsave")) {
-        qDebug() << "live-grubsave not found, skipping live GRUB args update.";
+    if (!liveGrubSelected) {
         return true;
+    }
+    if (!QFile::exists("/usr/local/bin/live-grubsave") && !QFile::exists("/usr/bin/live-grubsave")) {
+        qWarning() << "live-grubsave not found, cannot save live GRUB arguments.";
+        return false;
     }
 
     if (!cmd.procAsRoot("live-grubsave", {"-r"})) {
@@ -2214,7 +2217,7 @@ void MainWindow::pushApplyClicked()
             // partial save so that retry submits the same arguments.
             liveKernelOptions = ui->textKernel->text();
             recordStep(replaceLiveGrubArgs(ui->textKernel->text()),
-                       tr("saving the kernel boot arguments to the live media"));
+                       tr("saving the live GRUB kernel arguments with live-grubsave"));
             if (!cmd.isCancelRequested()) {
                 recordStep(replaceSyslinuxArgs(ui->textKernel->text()),
                            tr("saving the kernel boot arguments to the syslinux configuration"));

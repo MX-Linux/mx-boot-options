@@ -1934,12 +1934,12 @@ void MainWindow::readGrubCfg()
     }
     QStringList content = rawContent.split('\n', Qt::SkipEmptyParts);
 
+    ui->comboMenuEntry->clear();
     if (content.isEmpty()) {
         qDebug() << "Could not read grub.cfg file";
         return;
     }
 
-    ui->comboMenuEntry->clear();
     int menuLevel = 0;
     int menuCount = 0;
     int submenuCount = 0;
@@ -2162,6 +2162,18 @@ void MainWindow::pushApplyClicked()
     if (!bootTargetReady()) {
         return;
     }
+    QString grubEntry;
+    if (installedMode && bootChoiceChanged) {
+        const int index = ui->comboMenuEntry->currentIndex();
+        grubEntry = ui->checkEnableFlatmenus->isChecked()
+                        ? QString::number(index)
+                        : ui->comboMenuEntry->currentData().toString().section(' ', 1, 1);
+        static const QRegularExpression entryPattern(QStringLiteral("^[0-9]+(>[0-9]+)*$"));
+        if (index < 0 || !entryPattern.match(grubEntry).hasMatch()) {
+            QMessageBox::critical(this, tr("Error"), tr("Please select a valid boot menu entry."));
+            return;
+        }
+    }
     ui->pushCancel->setDisabled(true);
     ui->pushApply->setDisabled(true);
     cmd.clearCancelRequest();
@@ -2221,9 +2233,6 @@ void MainWindow::pushApplyClicked()
             recordStep(applyLiveGrubBackground(liveBgPath), tr("saving the live boot menu background image"));
         }
     } else if (!cmd.isCancelRequested() && optionsChanged && installedMode) {
-        recordStep(cmd.procAsRootInTarget(rootPath, "grub-editenv", {"/boot/grub/grubenv", "unset", "next_entry"}),
-                   tr("clearing the pending one-time boot entry"));
-
         const QString bgFilePath = ui->pushBgFile->property("file").toString();
         const QString themeFilePath = ui->pushThemeFile->property("file").toString();
 
@@ -2244,33 +2253,26 @@ void MainWindow::pushApplyClicked()
             disableGrubLine("GRUB_THEME=");
         }
 
-        // For simple menu index number is sufficient, if submenus exists use "1>1" format
-        QString grub_entry = ui->checkEnableFlatmenus->isChecked()
-                                 ? QString::number(ui->comboMenuEntry->currentIndex())
-                                 : ui->comboMenuEntry->currentData().toString().section(' ', 1, 1);
+        if (bootChoiceChanged && !cmd.isCancelRequested()) {
+            recordStep(cmd.procAsRootInTarget(rootPath, "grub-editenv", {"/boot/grub/grubenv", "unset", "next_entry"}),
+                       tr("clearing the pending one-time boot entry"));
 
-        if (!cmd.isCancelRequested() && ui->comboMenuEntry->currentText().contains(QLatin1String("memtest"))) {
-            ui->spinBoxTimeout->setValue(5);
-            if (rootPath.isEmpty()) {
-                recordStep(cmd.procAsRoot("grub-reboot", {ui->comboMenuEntry->currentText()}),
-                           tr("setting the one-time boot entry"));
-            } else {
+            if (!cmd.isCancelRequested() && ui->comboMenuEntry->currentText().contains(QLatin1String("memtest"))) {
+                ui->spinBoxTimeout->setValue(5);
                 recordStep(cmd.procAsRootInTarget(rootPath, "grub-reboot", {ui->comboMenuEntry->currentText()}),
                            tr("setting the one-time boot entry"));
+            } else if (!cmd.isCancelRequested()) {
+                setGrubArg("GRUB_DEFAULT", '"' + grubEntry + '"');
             }
-        } else {
-            setGrubArg("GRUB_DEFAULT", "\"" + grub_entry + '"');
-        }
 
-        if (!cmd.isCancelRequested() && ui->checkSaveDefault->isChecked()) {
-            setGrubArg("GRUB_DEFAULT", "saved");
-            enableGrubLine("GRUB_SAVEDEFAULT=true");
-            if (bootChoiceChanged) {
-                recordStep(cmd.procAsRootInTarget(rootPath, "grub-set-default", {grub_entry}),
+            if (!cmd.isCancelRequested() && ui->checkSaveDefault->isChecked()) {
+                setGrubArg("GRUB_DEFAULT", "saved");
+                enableGrubLine("GRUB_SAVEDEFAULT=true");
+                recordStep(cmd.procAsRootInTarget(rootPath, "grub-set-default", {grubEntry}),
                            tr("saving the default boot entry"));
+            } else if (!cmd.isCancelRequested()) {
+                disableGrubLine("GRUB_SAVEDEFAULT=true");
             }
-        } else if (!cmd.isCancelRequested()) {
-            disableGrubLine("GRUB_SAVEDEFAULT=true");
         }
 
         if (!cmd.isCancelRequested()) {

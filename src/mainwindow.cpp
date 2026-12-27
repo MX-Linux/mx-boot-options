@@ -2770,11 +2770,10 @@ void MainWindow::comboEnableFlatmenusClicked(bool checked)
     progress->show();
 
     // Update GRUB configuration based on the checked state
-    const QString grubLine = "GRUB_DISABLE_SUBMENU=y";
     if (checked) {
-        enableGrubLine(grubLine);
+        enableGrubLine("GRUB_DISABLE_SUBMENU=y");
     } else {
-        disableGrubLine(grubLine);
+        disableGrubLine("GRUB_DISABLE_SUBMENU=");
     }
 
     if (writeDefaultGrub()) {

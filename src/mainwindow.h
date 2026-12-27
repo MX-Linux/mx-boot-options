@@ -44,6 +44,7 @@ class MainWindow : public QDialog
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
+    [[nodiscard]] bool setup();
 
 private slots:
     void cleanup();
@@ -148,7 +149,7 @@ private:
     void createChrootEnv(const QString &root);
     void disableGrubLine(const QString &item);
     void enableGrubLine(const QString &item);
-    void handleLiveSystem();
+    [[nodiscard]] bool handleLiveSystem();
     void handleSpecialFilesystems();
     [[nodiscard]] bool installSplash();
     void loadPlymouthThemes();
@@ -163,7 +164,6 @@ private:
     [[nodiscard]] bool replaceLiveGrubArgs(const QString &args);
     void setupUiElements();
     void setGeneralConnections();
-    void setup();
     void setupGrubSettings();
     [[nodiscard]] bool toggleBootlogd(bool enable);
     bool writeDefaultGrub();

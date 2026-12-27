@@ -121,6 +121,9 @@ int main(int argc, char *argv[])
     }
 
     MainWindow mainWindow;
+    if (!mainWindow.setup()) {
+        return EXIT_SUCCESS;
+    }
     mainWindow.show();
     return QApplication::exec();
 }

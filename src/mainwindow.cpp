@@ -180,7 +180,6 @@ MainWindow::MainWindow(QWidget *parent)
     ui->setupUi(this);
     setWindowFlags(Qt::Window); // For the close, min and max buttons
     setGeneralConnections();
-    setup();
 }
 
 MainWindow::~MainWindow()
@@ -242,7 +241,7 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
 }
 
 // Setup various items the first time the program runs
-void MainWindow::setup()
+bool MainWindow::setup()
 {
     chroot.clear();
     bar = nullptr;
@@ -261,7 +260,9 @@ void MainWindow::setup()
     }
     justInstalled = false;
     setWindowTitle("MX Boot Options");
-    handleLiveSystem();
+    if (!handleLiveSystem()) {
+        return false;
+    }
     liveGrubSelected = live && !installedMode && hasLiveGrubTree();
     setupUiElements();
     setupGrubSettings();
@@ -278,6 +279,7 @@ void MainWindow::setup()
     ui->radioLimitedMsg->setVisible(!ui->checkBootsplash->isChecked());
     ui->pushApply->setDisabled(true);
     adjustSize();
+    return true;
 }
 
 void MainWindow::setupUiElements()
@@ -334,10 +336,10 @@ void MainWindow::setupUiElements()
     }
 }
 
-void MainWindow::handleLiveSystem()
+bool MainWindow::handleLiveSystem()
 {
     if (!live) {
-        return;
+        return true;
     }
 
     QMessageBox msgBox(this);
@@ -347,14 +349,18 @@ void MainWindow::handleLiveSystem()
            "or for an installed system?"));
     QPushButton *liveButton = msgBox.addButton(tr("Live System"), QMessageBox::ActionRole);
     QPushButton *installedButton = msgBox.addButton(tr("Installed System"), QMessageBox::ActionRole);
+    msgBox.addButton(QMessageBox::Cancel);
     msgBox.exec();
 
     if (msgBox.clickedButton() == installedButton) {
-        QString partition = selectPartition(getLinuxPartitions());
-        if (!partition.isEmpty()) {
-            createChrootEnv(partition);
+        const QString partition = selectPartition(getLinuxPartitions());
+        if (partition.isEmpty()) {
+            return false;
         }
-    } else if (msgBox.clickedButton() == liveButton) {
+        createChrootEnv(partition);
+        return bootTargetReady();
+    }
+    if (msgBox.clickedButton() == liveButton) {
         installedMode = false;
         bootLocation = resolveLiveBootLocation();
         if (bootLocation.isEmpty()) {
@@ -366,7 +372,9 @@ void MainWindow::handleLiveSystem()
                 bootLocation = "/live/boot-dev";
             }
         }
+        return true;
     }
+    return false;
 }
 
 void MainWindow::setupGrubSettings()
@@ -1472,6 +1480,11 @@ bool MainWindow::inVirtualMachine()
 
 // Write new config in /etc/default/grub
 bool MainWindow::bootTargetReady() {
+    if (live && installedMode && (mountRoot.isEmpty() || targetRootPath() != mountRoot
+                                  || QProcess::execute("mountpoint", {"-q", mountRoot}) != 0)) {
+        QMessageBox::critical(this, tr("Error"), tr("The selected installation is not mounted."));
+        return false;
+    }
     if (live && !installedMode) {
         const bool present = liveGrubSelected ? hasLiveGrubTree()
             : QFileInfo::exists(bootLocation + "/boot/syslinux/syslinux.cfg")
@@ -1625,7 +1638,7 @@ void MainWindow::cleanup()
 
 QString MainWindow::selectPartition(const QStringList &list)
 {
-    auto *dialog = new CustomDialog(list);
+    CustomDialog dialog(list, this);
 
     // Guess installed system by finding a partition with a known root label or /etc/os-release
     auto it = std::find_if(list.cbegin(), list.cend(), [&](const QString &part_info) {
@@ -1647,18 +1660,18 @@ QString MainWindow::selectPartition(const QStringList &list)
     });
 
     if (it != list.cend()) {
-        int index = dialog->comboBox()->findText(*it);
+        int index = dialog.comboBox()->findText(*it);
         if (index != -1) {
-            dialog->comboBox()->setCurrentIndex(index);
+            dialog.comboBox()->setCurrentIndex(index);
         }
     }
 
-    if (dialog->exec() == QDialog::Accepted) {
-        QString selectedText = dialog->comboBox()->currentText().section(' ', 0, 0);
+    if (dialog.exec() == QDialog::Accepted) {
+        QString selectedText = dialog.comboBox()->currentText().section(' ', 0, 0);
         qDebug() << "Dialog accepted:" << selectedText;
         return selectedText;
     } else {
-        qDebug() << "Dialog rejected:" << dialog->comboBox()->currentText().section(' ', 0, 0);
+        qDebug() << "Dialog rejected:" << dialog.comboBox()->currentText().section(' ', 0, 0);
         return {};
     }
 }
